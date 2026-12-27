@@ -1,65 +1,53 @@
-<p align="center">
-  <img src="assets/steam/wide.png" alt="urakata" width="460">
-</p>
-
 # urakata
 
-Display helper for Steam Remote Play (Steam Link) on Windows.
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-Steam does the streaming. urakata does the stage work around it:
+Windows app that turns your other displays off while you stream from your PC with Steam Remote Play
+(Steam Link), and turns them back on afterwards. Urakata (裏方) is Japanese for the backstage crew of
+a theater.
 
-- It installs the **SudoVDA** driver. Steam uses it to make a display
-  that fits your client (phone, tablet, laptop, TV).
-- During a stream, it turns your other displays off. Windows and games
-  then open on the screen you see.
-- After the stream, your displays come back in their usual layout.
+![During the stream, the two monitors of the PC are off and the picture is on the phone. After the stream, both monitors are on again.](docs/images/hero.svg)
 
-*urakata* (裏方) is the Japanese word for the backstage crew of a theater.
-
-<p align="center">
-  <img src="docs/images/settings-status.png" alt="The urakata settings window, Status page" width="720">
-</p>
+Steam does the streaming. With the SudoVDA driver, which the urakata setup installs, Steam can make
+a virtual display that fits your phone, tablet, laptop or TV. urakata then turns the other displays
+off, so Windows and games open on the one you see.
 
 ## Features
 
-- **Watcher:** runs in the background from logon, with a tray icon.
-- **Settings window:** setup checks, watcher control, settings.
-- **Driver repair:** one button in the settings window.
-- **Steam library entry:** opens the settings window from Big Picture and
-  during a stream, with controller support.
-- **Safe restore:** after a crash, a lost connection or sleep.
-- **No Steam changes:** urakata changes no Steam files (except the
-  optional library entry) and does not capture any picture.
+- Runs in the background from logon, with a tray icon
+- Brings your display layout back after the stream, also after a crash, a lost connection or sleep
+- Settings window that checks the setup and can repair the driver
+- Optional entry in the Steam library: opens the settings window from Big Picture or during a
+  stream, and works with a controller
+- Updates from the settings window or the command line
 
-## Requirements
+urakata does not capture the picture. It changes Steam's files only when you add or remove the
+library entry.
 
-- Windows 10 version 2004 or newer, or Windows 11, 64-bit. urakata was
-  tested on Windows 11 with an NVIDIA graphics card only.
-- Steam with SudoVDA support (Steam client from April 2026 or newer).
-- Admin rights once, to install the driver.
+## Getting started
 
-## Install
+You need 64-bit (x64) Windows 10 (version 2004 or newer) or Windows 11, and a Steam client from
+April 2026 or newer.
 
 1. Download `urakata-setup-<version>.exe` from the
-   [latest release](https://github.com/Tokahiro/urakata/releases/latest).
-2. Run it. The setup installs urakata for your Windows user only. Keep
-   "Start the urakata watcher at each logon (recommended)" on.
-3. On the "SudoVDA driver" page, install the bundled driver. Windows asks
-   for admin rights once.
-4. Set Steam up as shown in [Setup](docs/setup.md): SudoVDA as the primary
-   display while streaming, and NVFBC capture off.
+   [latest release](https://github.com/Tokahiro/urakata/releases/latest) and run it. Windows
+   SmartScreen can warn, because the setup has no code signature yet
+   ([what to do](docs/install.md#smartscreen)).
+2. Keep the start at logon on. On the **SudoVDA driver** page, keep the preselected choice. Windows
+   asks for admin rights if the driver has to be installed or repaired.
+3. In Steam, open **Settings > Remote Play**, turn on **Enable Advanced Host Options** and open
+   **Advanced Host Options**. Set **Primary display while streaming** to **SudoVDA**, and turn off
+   **Use NVFBC capture on NVIDIA GPU**.
+4. Open **urakata** from the Start menu. The **Status** page shows what is still missing in the
+   setup.
 
-The setup and the programs are not signed yet, so Windows SmartScreen
-can warn on the first start. See [Install](docs/install.md#smartscreen).
+Then stream as usual. [Install](docs/install.md) and [Setup](docs/setup.md) have the details of each
+step.
 
-## Usage
+![Status page of the settings window: no stream runs, and all six setup checks are green.](docs/images/settings-status.png)
 
-Start a stream as usual. The watcher does the rest. To check the setup,
-open **urakata** from the Start menu, or run:
-
-```powershell
-& "$env:LOCALAPPDATA\Programs\urakata\urakata.exe" status
-```
+> [!NOTE]
+> urakata was tested only on Windows 11 with an NVIDIA graphics card.
 
 ## Documentation
 
@@ -67,15 +55,9 @@ open **urakata** from the Start menu, or run:
 - [Setup and daily use](docs/setup.md)
 - [Command line](docs/commands.md)
 - [Troubleshooting](docs/troubleshooting.md)
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
-
-The installer includes the SudoVDA driver by SudoMaker (MIT and CC0, with
-Microsoft sample code under MS-PL). See
-[installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
+[GPL-3.0-only](LICENSE). The setup also contains the SudoVDA driver by SudoMaker, which has
+[its own licenses](installer/THIRD-PARTY.txt).
