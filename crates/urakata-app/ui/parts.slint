@@ -1,0 +1,699 @@
+// The parts of the settings window: colours, sizes, and the few controls it
+// uses. The look follows synthwave, like the logo:
+// - The window is a night: no grey, only indigo and violet.
+// - Light means on. Displays and switches that are on, the current page and
+//   the main button have the colours of a low sun.
+// - The rest is drawn with lines, not with surfaces.
+// Yellow and red marks are for warnings and problems only.
+
+import "fonts/AtkinsonHyperlegibleNext-Regular.ttf";
+import "fonts/AtkinsonHyperlegibleNext-Medium.ttf";
+import "fonts/AtkinsonHyperlegibleNext-SemiBold.ttf";
+import "fonts/Michroma-Regular.ttf";
+
+export global Look {
+    // Started from Big Picture (`--big-picture`): the window is seen on a
+    // stream. A recording of a stream showed colours as (v - 16) x 255 / 219,
+    // the step from limited to full range. `seen` gives every colour the
+    // reverse step there: v x 219 / 255 + 16, a mix with the grey 16 x 255 / 36.
+    in-out property <bool> big-picture;
+
+    pure function seen(c: color) -> color {
+        return root.big-picture ? c.mix(#717171, 219 / 255) : c;
+    }
+
+    out property <color> page: seen(#120b26);
+    out property <color> line: seen(#35265f);
+    // The outline of a control, and its surface under the mouse.
+    out property <color> outline: seen(#7a69c0);
+    out property <color> control: seen(#3d2d6b);
+    out property <color> control-hover: seen(#271a4d);
+    out property <color> control-press: seen(#1b1138);
+    out property <color> text: seen(#f5f0ff);
+    out property <color> text-quiet: seen(#b9aede);
+    out property <color> text-off: seen(#8f83b8);
+    // The low sun, from its top to the horizon, and the words on it.
+    out property <color> sun-high: seen(#ffd45e);
+    out property <color> sun-middle: seen(#ff8a5c);
+    out property <color> sun-low: seen(#ff3f96);
+    out property <brush> light: @linear-gradient(180deg, root.sun-high 0%, root.sun-middle 50%, root.sun-low 100%);
+    out property <color> on-light: seen(#1c0a26);
+    // The far end of the light: horizon and focus of the mouse.
+    out property <color> cyan: seen(#2fe0f0);
+    out property <color> dark-screen: seen(#080410);
+    out property <color> ok: seen(#3fdcc4);
+    out property <color> warning: seen(#ffc93d);
+    out property <color> problem: seen(#ff8286);
+
+    out property <length> margin: 32px;
+    out property <length> title-column: 196px;
+    out property <length> row-height: 44px;
+    out property <length> control-height: 32px;
+    out property <length> corner: 4px;
+
+    // Titles are in a wide typeface, like the front of an old synthesizer.
+    out property <string> title-font: "Michroma";
+    out property <length> headline-size: 19px;
+    out property <length> text-size: 15px;
+    out property <length> small-size: root.big-picture ? 15px : 13px;
+}
+
+// Phosphor icons (MIT, (c) Phosphor Icons), 256 view box.
+export global Icons {
+    out property <string> check: "M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z";
+    out property <string> warning: "M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z";
+    out property <string> question: "M144,180a16,16,0,1,1-16-16A16,16,0,0,1,144,180Zm92-52A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128ZM128,64c-24.26,0-44,17.94-44,40v4a12,12,0,0,0,24,0v-4c0-8.82,9-16,20-16s20,7.18,20,16-9,16-20,16a12,12,0,0,0-12,12v8a12,12,0,0,0,23.73,2.56C158.31,137.88,172,122.37,172,104,172,81.94,152.26,64,128,64Z";
+    out property <string> cross: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm37.66,130.34a8,8,0,0,1-11.32,11.32L128,139.31l-26.34,26.35a8,8,0,0,1-11.32-11.32L116.69,128,90.34,101.66a8,8,0,0,1,11.32-11.32L128,116.69l26.34-26.35a8,8,0,0,1,11.32,11.32L139.31,128Z";
+    out property <string> minus: "M228,128a12,12,0,0,1-12,12H40a12,12,0,0,1,0-24H216A12,12,0,0,1,228,128Z";
+    out property <string> plus: "M228,128a12,12,0,0,1-12,12H140v76a12,12,0,0,1-24,0V140H40a12,12,0,0,1,0-24h76V40a12,12,0,0,1,24,0v76h76A12,12,0,0,1,228,128Z";
+}
+
+export component Icon inherits Path {
+    in property <string> data;
+    in property <color> color;
+    commands: data;
+    fill: color;
+    viewbox-width: 256;
+    viewbox-height: 256;
+}
+
+// The state of a line. Each level has its own shape, not only a colour.
+export component Mark inherits Icon {
+    // "ok", "warn", "problem" or "unknown"
+    in property <string> level;
+    width: 16px;
+    height: 16px;
+    data: level == "ok" ? Icons.check : level == "warn" ? Icons.warning : level == "problem" ? Icons.cross : Icons.question;
+    color: level == "warn" ? Look.warning : level == "problem" ? Look.problem : level == "ok" ? Look.ok : Look.text-quiet;
+    accessible-role: image;
+    accessible-label: level == "ok" ? "OK" : level == "warn" ? "Warning" : level == "problem" ? "Problem" : "Unknown";
+}
+
+// The result of an action, next to the control that caused it.
+export component Notice inherits HorizontalLayout {
+    in property <string> text;
+    // "ok", "warn", "problem", or "" for no mark.
+    in property <string> level;
+    spacing: 8px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    if root.level != "": VerticalLayout {
+        padding-top: 2px;
+        alignment: start;
+        Mark {
+            level: root.level;
+        }
+    }
+
+    Text {
+        text: root.text;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        color: root.level == "problem" ? Look.problem : Look.text;
+    }
+}
+
+// The keyboard and controller focus: a line with a gap around the control.
+// First child of the control it surrounds.
+export component FocusRing inherits Rectangle {
+    in property <length> around-width;
+    in property <length> around-height;
+    x: -4px;
+    y: -4px;
+    width: root.around-width + 8px;
+    height: root.around-height + 8px;
+    border-radius: Look.corner + 4px;
+    border-width: Look.big-picture ? 3px : 2px;
+    border-color: Look.text;
+}
+
+// One line of a page: name, state or explanation, and the control for it.
+// All pages use the same columns.
+export component Line inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    // Below the value: what to do.
+    in property <string> hint;
+    // "" for no mark
+    in property <string> level;
+    in property <string> notice;
+    in property <string> notice-level;
+    // No name: the words start at the margin.
+    in property <bool> wide;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Look.line;
+    }
+
+    HorizontalLayout {
+        // The least height. A min-height on the layout itself would replace
+        // the height of its wrapped words.
+        Rectangle {
+            width: 0px;
+            min-height: Look.row-height;
+        }
+
+        // Name, words and control share the first text line, however many
+        // lines the words take.
+        if !root.wide: VerticalLayout {
+            width: Look.title-column;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            padding-right: 12px;
+            alignment: start;
+            Text {
+                text: root.title;
+                wrap: word-wrap;
+                color: Look.text;
+                font-weight: 500;
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 8px;
+                if root.level != "": VerticalLayout {
+                    padding-top: 2px;
+                    alignment: start;
+                    Mark {
+                        level: root.level;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.value;
+                        wrap: word-wrap;
+                        // A long path breaks in the middle.
+                        min-width: 0px;
+                        color: root.level == "" || root.level == "ok" ? Look.text-quiet : Look.text;
+                    }
+
+                    if root.hint != "": Text {
+                        text: root.hint;
+                        wrap: word-wrap;
+                        color: Look.text-quiet;
+                    }
+                }
+            }
+
+            if root.notice != "": Notice {
+                text: root.notice;
+                level: root.notice-level;
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 6px;
+            padding-left: 16px;
+            alignment: start;
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                @children
+            }
+        }
+    }
+}
+
+// The heading of a group of lines.
+export component GroupTitle inherits VerticalLayout {
+    in property <string> text;
+    // The first one starts the page, so it needs no room above.
+    in property <bool> first;
+    padding-top: root.first ? 0px : 28px;
+    padding-bottom: 8px;
+    Text {
+        text: root.text;
+        color: Look.text;
+        font-family: Look.title-font;
+        font-size: Look.headline-size;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    // The main action of the page: lit.
+    in property <bool> primary;
+    // A side action: only the words.
+    in property <bool> quiet;
+    callback clicked();
+    forward-focus: focus;
+    // The focus is here, or comes back here with the window.
+    out property <bool> holds-focus;
+
+    height: Look.control-height;
+    min-width: label.preferred-width + 28px;
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    if focus.has-focus && root.enabled: FocusRing {
+        around-width: root.width;
+        around-height: root.height;
+    }
+
+    // Off: a faint line, and the label in text-off.
+    Rectangle {
+        border-radius: Look.corner;
+        border-width: root.enabled && (root.quiet || root.primary) ? 0px : 1px;
+        border-color: !root.enabled ? Look.control : touch.has-hover ? Look.cyan : Look.outline;
+        background: !root.enabled ? transparent
+            : root.primary ? (touch.pressed ? Look.sun-low : touch.has-hover ? Look.sun-high : Look.light)
+            : touch.pressed ? Look.control-press : touch.has-hover ? Look.control-hover : transparent;
+    }
+
+    label := Text {
+        text: root.text;
+        color: !root.enabled ? Look.text-off : root.primary ? Look.on-light : root.quiet && !touch.has-hover ? Look.text-quiet : Look.text;
+        font-weight: root.primary ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        // A control reached with keys or a controller scrolls into view.
+        changed has-focus => {
+            if self.has-focus {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        focus-gained => {
+            root.holds-focus = true;
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.holds-focus = false;
+            }
+        }
+        key-pressed(event) => {
+            // A FocusScope keeps the focus it has when it turns disabled.
+            if root.enabled && (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// On and off, with the word beside it.
+export component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled();
+    forward-focus: focus;
+
+    width: 84px;
+    height: Look.control-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.flip();
+    }
+
+    function flip() {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    Text {
+        x: 0;
+        width: 32px;
+        text: root.checked ? "On" : "Off";
+        color: root.enabled ? Look.text : Look.text-off;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    track := Rectangle {
+        x: root.width - self.width;
+        width: 42px;
+        height: 24px;
+        border-radius: Look.corner;
+        border-width: root.checked && root.enabled ? 0px : 1px;
+        border-color: root.enabled ? Look.outline : Look.control;
+        background: root.checked && root.enabled ? Look.light : transparent;
+
+        if focus.has-focus && root.enabled: FocusRing {
+            around-width: track.width;
+            around-height: track.height;
+        }
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: 4px;
+            x: root.checked ? 22px : 4px;
+            border-radius: 2px;
+            background: !root.enabled ? Look.control : root.checked ? Look.on-light : Look.outline;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.flip();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        // A control reached with keys or a controller scrolls into view.
+        changed has-focus => {
+            if self.has-focus {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component StepKey inherits Rectangle {
+    in property <string> data;
+    in property <bool> enabled;
+    callback clicked();
+    // Held down, the key repeats after about half a second.
+    property <int> ticks;
+    width: 32px;
+    background: !root.enabled ? transparent : touch.pressed ? Look.control-press : touch.has-hover ? Look.control-hover : transparent;
+    border-radius: Look.corner;
+
+    Icon {
+        width: 14px;
+        height: 14px;
+        data: root.data;
+        color: root.enabled ? Look.text : Look.text-off;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.ticks = 0;
+            }
+        }
+        clicked => {
+            // The repeat has stepped already.
+            if root.ticks <= 6 {
+                root.clicked();
+            }
+        }
+    }
+
+    Timer {
+        interval: 80ms;
+        running: touch.pressed && root.enabled;
+        triggered => {
+            root.ticks += 1;
+            if root.ticks > 6 {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A number in whole seconds or counts. Minus and plus step it (held down
+// they repeat), as do Left and Right while focused; Page Up and Page Down
+// step by 10.
+export component Stepper inherits Rectangle {
+    in-out property <int> value;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <bool> enabled: true;
+    in property <string> unit;
+    in property <string> label;
+    callback edited(int);
+    forward-focus: focus;
+    // The focus is here, or comes back here with the window.
+    out property <bool> holds-focus;
+
+    width: 124px;
+    height: Look.control-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: spinbox;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: 1;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => {
+        root.step(1);
+    }
+    accessible-action-decrement => {
+        root.step(-1);
+    }
+
+    function step(by: int) {
+        if root.enabled {
+            let next = clamp(root.value + by, root.minimum, root.maximum);
+            if next != root.value {
+                root.value = next;
+                root.edited(next);
+            }
+        }
+    }
+
+    if focus.has-focus && root.enabled: FocusRing {
+        around-width: root.width;
+        around-height: root.height;
+    }
+
+    Rectangle {
+        border-radius: Look.corner;
+        border-width: 1px;
+        border-color: root.enabled ? Look.outline : Look.control;
+    }
+
+    HorizontalLayout {
+        StepKey {
+            data: Icons.minus;
+            enabled: root.enabled && root.value > root.minimum;
+            clicked => {
+                root.step(-1);
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.unit == "" ? root.value : "\{root.value} \{root.unit}";
+            color: root.enabled ? Look.text : Look.text-off;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        StepKey {
+            data: Icons.plus;
+            enabled: root.enabled && root.value < root.maximum;
+            clicked => {
+                root.step(1);
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        // A control reached with keys or a controller scrolls into view.
+        changed has-focus => {
+            if self.has-focus {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        focus-gained => {
+            root.holds-focus = true;
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.window-activation {
+                root.holds-focus = false;
+            }
+        }
+        key-pressed(event) => {
+            // Up and Down move the focus (app.slint), as on a controller.
+            if event.text == Key.LeftArrow {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                root.step(1);
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                root.step(-10);
+                return accept;
+            }
+            if event.text == Key.PageUp {
+                root.step(10);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// One page in the sidebar. A lamp marks the current one.
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    callback picked();
+    // -1 or 1 from the arrow keys while focused.
+    callback step(int);
+    forward-focus: focus;
+    out property <bool> has-focus: focus.has-focus;
+
+    height: 40px;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.current;
+    accessible-action-default => {
+        root.picked();
+    }
+
+    if focus.has-focus: Rectangle {
+        x: 8px;
+        y: 4px;
+        width: root.width - 16px;
+        height: root.height - 8px;
+        border-radius: Look.corner;
+        border-width: 2px;
+        border-color: Look.text;
+    }
+
+    if root.current: Rectangle {
+        x: 6px;
+        width: 30px;
+        height: 30px;
+        background: @radial-gradient(circle, Look.sun-low.with-alpha(0.7) 0%, Look.sun-low.with-alpha(0) 70%);
+    }
+
+    Rectangle {
+        x: 18px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        border-width: root.current ? 0px : 1px;
+        border-color: Look.outline;
+        background: root.current ? Look.sun-high : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: 36px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            color: root.current || touch.has-hover ? Look.text : Look.text-quiet;
+            font-family: Look.title-font;
+            font-size: Look.small-size;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.picked();
+        }
+    }
+
+    // Only the current page's item is in the Tab order, so that Tab goes
+    // from it to the page; Up and Down go through the items.
+    focus := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.current;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.picked();
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// A controller button and what it does.
+export component PadHint inherits HorizontalLayout {
+    in property <[string]> keys;
+    in property <string> text;
+    spacing: 4px;
+    for k in root.keys: Rectangle {
+        width: k.character-count > 1 ? 32px : 24px;
+        height: 24px;
+        border-radius: k.character-count > 1 ? Look.corner : 12px;
+        background: Look.control;
+        Text {
+            text: k;
+            color: Look.text;
+            font-size: Look.small-size;
+            font-weight: 600;
+        }
+    }
+
+    Text {
+        text: " " + root.text;
+        color: Look.text-quiet;
+        font-size: Look.small-size;
+        vertical-alignment: center;
+    }
+}

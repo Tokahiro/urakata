@@ -1,7 +1,7 @@
 //! The settings window (Windows only). Reads and changes go to worker
 //! threads, so that the window never hangs on a slow Windows call.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::rc::Rc;
@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
-use urakata::report::Report;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
+use urakata::report::{Display, Report};
 use urakata::settings::{self, MAX_GUARD_REAPPLY, MAX_GUARD_S, MAX_START_DELAY_S, Settings};
-use urakata::{data_dir, display, driver, status, update, watcher};
+use urakata::{data_dir, display, driver, saved_displays, status, update, watcher};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HWND, WAIT_TIMEOUT,
 };
@@ -60,11 +60,14 @@ const PAD_POLL: Duration = Duration::from_millis(30);
 const PAD_SCAN: Duration = Duration::from_secs(1);
 /// The argument that the Steam entry passes (`urakata steam-entry --add`).
 const BIG_PICTURE_ARG: &str = "--big-picture";
+/// Pages of the window (`page-names` in `ui/app.slint`).
+const SETTINGS_PAGE: i32 = 1;
+const ABOUT_PAGE: i32 = 2;
 /// Slint's winit backend takes the scale from this variable.
 const SCALE_VAR: &str = "SLINT_SCALE_FACTOR";
 
 /// The settings as saved; `None` when the file could not be used, so that
-/// Save stays on until a save repairs it.
+/// the next change writes it, whatever it is.
 type Saved = Rc<Cell<Option<Settings>>>;
 
 /// Which parts a status read reads.
@@ -73,13 +76,17 @@ enum Read {
     /// The status report.
     Status,
     /// The report and the driver state. The driver read opens each
-    /// `oem*.inf` in the driver store, so the timer does not ask for it.
+    /// `oem*.inf` in the driver store, so the timer does not ask for it;
+    /// a `Status` read adds it only when the driver check or the stream
+    /// changed.
     WithDriver,
 }
 
 thread_local! {
     /// A read was asked for while another one ran (window thread only).
     static READ_AGAIN: Cell<Option<Read>> = const { Cell::new(None) };
+    /// What the shown driver state belongs to (`view::driver_key`).
+    static DRIVER_KEY: RefCell<Option<(Option<String>, bool)>> = const { RefCell::new(None) };
 }
 
 pub fn run() -> ExitCode {
@@ -105,16 +112,16 @@ pub fn run() -> ExitCode {
     ui.set_max_guard_time(MAX_GUARD_S as i32);
     ui.set_max_guard_reapply(MAX_GUARD_REAPPLY as i32);
     ui.set_version(update::CURRENT.into());
-    ui.set_driver_line("Reading…".into());
+    ui.set_headline("Reading…".into());
     // The installer opens the window there after an update. A settings
     // error below moves it to the Settings page.
     if std::env::args().skip(1).any(|a| a == update::ABOUT_ARG) {
-        ui.set_page(4);
+        ui.set_page(ABOUT_PAGE);
     }
     load_settings(&ui, &saved);
     wire(&ui, &saved);
     if big_picture {
-        ui.global::<Kido>().set_big_picture(true);
+        ui.global::<Look>().set_big_picture(true);
         ui.window().set_fullscreen(true);
         // Show the focus at once: a controller has no pointer to start with.
         ui.invoke_go(ui.get_page(), true);
@@ -184,10 +191,11 @@ fn wire(ui: &AppWindow, saved: &Saved) {
                     .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
                 if !wait_for_watcher(true, START_WAIT) {
                     return Err(
-                        "The watcher did not start. See watch.log in the log folder.".into(),
+                        "The watcher did not start. See watch.log (About > Open folder).".into(),
                     );
                 }
-                Ok("The watcher was started.".into())
+                // The page shows the new state.
+                Ok(String::new())
             })
         }
     });
@@ -206,11 +214,11 @@ fn wire(ui: &AppWindow, saved: &Saved) {
                 if !wait_for_watcher(false, STOP_WAIT) {
                     return Err(
                         "Stop was sent, but the watcher still runs. It may be in the \
-                                middle of a display change; read again in a moment."
+                                middle of a display change; check again in a moment."
                             .into(),
                     );
                 }
-                Ok("The watcher was stopped.".into())
+                Ok(String::new())
             })
         }
     });
@@ -219,12 +227,14 @@ fn wire(ui: &AppWindow, saved: &Saved) {
         move |on| {
             action(&weak, move || {
                 let text = if on {
+                    watcher::clear_startup_off()?;
                     watcher::install()?
                 } else {
                     watcher::uninstall()?
                 };
                 // The console text names commands; one line is enough here.
-                Ok(text.lines().next().unwrap_or_default().to_string())
+                let line = text.lines().next().unwrap_or_default();
+                Ok(format!("{}.", line.trim_end_matches([':', '.'])))
             })
         }
     });
@@ -233,7 +243,7 @@ fn wire(ui: &AppWindow, saved: &Saved) {
         let saved = saved.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_settings_dirty(saved.get() != Some(edited(&ui)));
+                save_settings(&ui, &saved, edited(&ui));
             }
         }
     });
@@ -242,25 +252,7 @@ fn wire(ui: &AppWindow, saved: &Saved) {
         let saved = saved.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                show_settings(&ui, Settings::default());
-                ui.set_settings_dirty(saved.get() != Some(Settings::default()));
-            }
-        }
-    });
-    ui.on_save_settings({
-        let weak = ui.as_weak();
-        let saved = saved.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let s = edited(&ui);
-            match settings::settings_path().and_then(|p| settings::save(&p, &s)) {
-                Ok(()) => {
-                    saved.set(Some(s));
-                    show_settings(&ui, s);
-                    ui.set_settings_dirty(false);
-                    notice(&ui, "Settings saved.", false);
-                }
-                Err(e) => notice(&ui, &format!("Cannot save the settings: {e}"), true),
+                save_settings(&ui, &saved, Settings::default());
             }
         }
     });
@@ -296,7 +288,7 @@ fn wire(ui: &AppWindow, saved: &Saved) {
             let to_ui = weak.clone();
             let found = found.clone();
             action(&weak, move || {
-                // A failed check hides the Install card too: the release
+                // A failed check hides the Install line too: the release
                 // found before may be gone.
                 let result = update::check();
                 let release = result.as_ref().ok().cloned().flatten();
@@ -320,11 +312,11 @@ fn wire(ui: &AppWindow, saved: &Saved) {
             };
             // Opened again from the desktop, a Big Picture window would
             // not be fullscreen; Steam starts that one again.
-            let reopens = !ui.global::<Kido>().get_big_picture();
+            let reopens = !ui.global::<Look>().get_big_picture();
             notice(
                 &ui,
                 &format!("Downloading urakata {}…", release.version),
-                false,
+                "",
             );
             action(&weak, move || match update::install(&release, reopens) {
                 Ok(_) => Ok(view::installing_text(&release.version, reopens)),
@@ -343,7 +335,7 @@ fn wire(ui: &AppWindow, saved: &Saved) {
                 notice(
                     &ui,
                     &format!("Cannot open {}: {e}", update::RELEASE_PAGE),
-                    true,
+                    "problem",
                 );
             }
         }
@@ -362,7 +354,7 @@ fn wire(ui: &AppWindow, saved: &Saved) {
                     .map_err(|e| format!("cannot open {}: {e}", dir.display()))
             });
             if let Err(e) = result {
-                notice(&ui, &e, true);
+                notice(&ui, &e, "problem");
             }
         }
     });
@@ -586,7 +578,7 @@ fn run_elevated(owner: usize, exe: &Path, params: &str) -> Result<u32, String> {
     };
     match read {
         None => Err(
-            "The repair still runs after 10 minutes. Press \"Read again\" later; \
+            "The repair still runs after 10 minutes. Press \"Check again\" later; \
                      driver-repair.log in the log folder gets its result."
                 .into(),
         ),
@@ -683,16 +675,15 @@ fn load_settings(ui: &AppWindow, saved: &Saved) {
         Err(e) => {
             // The watcher uses the defaults for a damaged file too.
             show_settings(ui, Settings::default());
-            ui.set_settings_dirty(true);
-            // Open on the Settings page, under its Save row, where the fix is.
-            ui.set_page(2);
+            // Open on the Settings page, where the fix is.
+            ui.set_page(SETTINGS_PAGE);
             ui.set_notice_at("settings".into());
             notice(
                 ui,
                 &format!(
-                    "Cannot use the saved settings ({e}). Showing the defaults; save them to repair the file."
+                    "Cannot use the saved settings ({e}). The defaults are in use. Reset or any change writes the file again."
                 ),
-                true,
+                "problem",
             );
         }
     }
@@ -706,6 +697,35 @@ fn show_settings(ui: &AppWindow, s: Settings) {
     ui.set_tray_icon(s.tray_icon);
 }
 
+/// Saves a changed setting at once. When that fails, the window shows the
+/// saved settings again.
+fn save_settings(ui: &AppWindow, saved: &Saved, s: Settings) {
+    let before = saved.get();
+    let result = if before == Some(s) {
+        Ok(())
+    } else {
+        settings::settings_path().and_then(|p| settings::save(&p, &s))
+    };
+    match result {
+        Ok(()) => {
+            saved.set(Some(s));
+            show_settings(ui, s);
+            if ui.get_notice_at() == "settings" {
+                notice(ui, "", "");
+            }
+            // The Status page says what this one does.
+            if before.map(|b| b.exclusive) != Some(s.exclusive) {
+                refresh(ui, Read::Status);
+            }
+        }
+        Err(e) => {
+            show_settings(ui, before.unwrap_or_default());
+            ui.set_notice_at("settings".into());
+            notice(ui, &format!("Cannot save the settings: {e}"), "problem");
+        }
+    }
+}
+
 fn edited(ui: &AppWindow) -> Settings {
     view::settings_from(
         ui.get_exclusive(),
@@ -716,9 +736,10 @@ fn edited(ui: &AppWindow) -> Settings {
     )
 }
 
-fn notice(ui: &AppWindow, text: &str, error: bool) {
+/// `level` is "ok", "problem", or "" for no mark.
+fn notice(ui: &AppWindow, text: &str, level: &str) {
     ui.set_notice(text.trim_end().into());
-    ui.set_notice_error(error);
+    ui.set_notice_level(level.into());
 }
 
 /// Runs a change on a worker thread, shows its result and reads the
@@ -742,12 +763,23 @@ where
             ui.set_busy(false);
             ui.set_notice_at(at);
             match result {
-                Ok(text) => notice(&ui, &text, false),
-                Err(text) => notice(&ui, &text, true),
+                Ok(text) => notice(&ui, &text, "ok"),
+                Err(text) => notice(&ui, &text, "problem"),
             }
             refresh(&ui, Read::WithDriver);
         });
     });
+}
+
+/// What one read found, besides the driver state.
+struct Found {
+    report: Report,
+    /// The layout saved at the start of a stream.
+    saved: Result<Option<Vec<Display>>, String>,
+    /// The saved setting; the window may show a changed one.
+    exclusive: Option<bool>,
+    /// When it was read.
+    at: String,
 }
 
 /// Reads the status on a worker thread and shows it.
@@ -764,53 +796,137 @@ fn refresh(ui: &AppWindow, read: Read) {
     }
     ui.set_reading(true);
     let weak = ui.as_weak();
+    let shown = DRIVER_KEY.with_borrow(Clone::clone);
     std::thread::spawn(move || {
-        let report = status::collect();
-        let driver = (read == Read::WithDriver).then(driver::read_state);
-        let at = local_time();
+        let found = Found {
+            report: status::collect(),
+            saved: saved_displays(),
+            exclusive: settings::settings_path()
+                .and_then(|p| settings::load(&p))
+                .ok()
+                .map(|s| s.exclusive),
+            at: local_time(),
+        };
+        let key = view::driver_key(&found.report.checks, found.report.devices.as_deref());
+        let driver =
+            (read == Read::WithDriver || shown.as_ref() != Some(&key)).then(driver::read_state);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if let Some(state) = &driver {
+                DRIVER_KEY.set(Some(key));
                 show_driver(
                     &ui,
                     view::driver_view(state.as_ref().map_err(String::as_str)),
                 );
             }
-            show_report(&ui, &report, &at);
+            show_report(&ui, &found);
         });
     });
 }
 
 fn show_driver(ui: &AppWindow, v: view::DriverView) {
-    ui.set_driver_line(v.line.into());
+    ui.set_driver_hint(v.hint.into());
     ui.set_driver_details(v.details.into());
     ui.set_driver_button(v.button.into());
     ui.set_driver_can_repair(v.can_repair);
 }
 
-fn show_report(ui: &AppWindow, report: &Report, at: &str) {
-    let rows: Vec<CheckRow> = view::rows(&report.checks)
+/// Puts `rows` into `model`, or returns a new model when their number
+/// changed. A row that stays keeps the keyboard focus on its button over
+/// the timed reads, and a display that stays fades on and off.
+fn show_rows<T: Clone + PartialEq + 'static>(
+    model: &ModelRc<T>,
+    rows: Vec<T>,
+) -> Option<ModelRc<T>> {
+    if model.row_count() != rows.len() {
+        return Some(ModelRc::new(VecModel::from(rows)));
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
+    }
+    None
+}
+
+fn show_report(ui: &AppWindow, found: &Found) {
+    let report = &found.report;
+    let rows = view::rows(&report.checks);
+    let running = report.setup.watcher_running;
+    let (level, text) = view::checks_summary(&rows, running, report.errors.is_empty());
+    ui.set_checks_level(level.into());
+    ui.set_checks_text(match text.as_str() {
+        "" => text.into(),
+        t => format!("{t} Checked at {}.", found.at).into(),
+    });
+    // The switch on the Settings page is on only when the start works, and
+    // says why when it does not.
+    let autostart = rows.iter().find(|r| r.action == "autostart");
+    let works = autostart.is_some_and(|r| r.level == "ok");
+    ui.set_autostart(works);
+    ui.set_autostart_text(match autostart {
+        Some(r) if !works => r.message.as_str().into(),
+        _ => "".into(),
+    });
+    ui.set_autostart_known(report.setup.autostart.is_some());
+    let rows: Vec<CheckRow> = rows
         .into_iter()
         .map(|r| CheckRow {
             title: r.title.into(),
             level: r.level.into(),
             message: r.message.into(),
+            hint: r.hint.into(),
+            action: r.action.into(),
         })
         .collect();
-    ui.set_checks(ModelRc::new(VecModel::from(rows)));
+    if let Some(model) = show_rows(&ui.get_checks(), rows) {
+        ui.set_checks(model);
+    }
     let errors: Vec<SharedString> = report.errors.iter().map(SharedString::from).collect();
     ui.set_errors(ModelRc::new(VecModel::from(errors)));
-    ui.set_stream_text(view::stream_text(report.devices.as_deref()).into());
-    let setup = &report.setup;
-    ui.set_watcher_known(setup.watcher_running.is_some());
-    ui.set_watcher_running(setup.watcher_running == Some(true));
-    ui.set_autostart_known(setup.autostart.is_some());
-    ui.set_autostart(
-        setup
-            .autostart
-            .as_ref()
-            .is_some_and(|a| a.command.is_some()),
-    );
-    ui.set_read_at(at.into());
+
+    let devices = report.devices.as_deref();
+    let saved = found.saved.as_ref();
+    let saved = saved.map(Option::as_deref).map_err(String::as_str);
+    let plan = report
+        .displays
+        .as_deref()
+        .map(|active| view::plan(active, saved))
+        .unwrap_or_default();
+    let ready = view::ready(&report.checks);
+    ui.set_headline(view::headline(ready, devices, &plan, running).into());
+    let details = view::details(ready, devices, &plan, running, found.exclusive);
+    ui.set_details(details.into());
+    ui.set_needs_restore(view::needs_restore(devices, &plan, running));
+    ui.set_plan_width(plan.width);
+    ui.set_plan_height(plan.height);
+    // The curtain stays as it is when the displays could not be read.
+    if report.displays.is_some() {
+        ui.set_streaming(plan.screens.iter().any(|s| s.stream && s.on));
+    }
+    let screens: Vec<Screen> = plan
+        .screens
+        .into_iter()
+        .map(|s| Screen {
+            name: s.name.into(),
+            detail: s.detail.into(),
+            x: s.x,
+            y: s.y,
+            width: s.width,
+            height: s.height,
+            on: s.on,
+            stream: s.stream,
+        })
+        .collect();
+    if let Some(model) = show_rows(&ui.get_screens(), screens) {
+        ui.set_screens(model);
+    }
+
+    // A failed start or stop is no news any more once the state changed.
+    if ui.get_notice_at() == "watcher" && ui.get_watcher_running() != (running == Some(true)) {
+        notice(ui, "", "");
+    }
+    ui.set_watcher_known(running.is_some());
+    ui.set_watcher_running(running == Some(true));
     ui.set_reading(false);
     if let Some(read) = READ_AGAIN.with(|r| r.take()) {
         refresh(ui, read);

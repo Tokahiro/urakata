@@ -17,7 +17,7 @@ from fontTools.ttLib import TTFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 MARK = os.path.join(ROOT, "assets", "logo", "urakata.svg")
-FONT = os.path.join(ROOT, "crates", "urakata-app", "ui", "fonts", "Inter-SemiBold.ttf")
+FONT = os.path.join(HERE, "Inter-SemiBold.ttf")
 
 TEXT = "#ece9f6"
 WORD = "urakata"

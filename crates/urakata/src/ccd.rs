@@ -3,10 +3,12 @@
 use std::mem::size_of;
 
 use windows::Win32::Devices::Display::{
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
-    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
-    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_DEVICE_INFO_TYPE,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_PATH_TARGET_INFO,
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+    DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
+    QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig,
     SET_DISPLAY_CONFIG_FLAGS, SetDisplayConfig,
 };
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID};
@@ -51,16 +53,54 @@ pub fn luid(l: LUID) -> String {
     format!("{:08x}:{:08x}", l.HighPart as u32, l.LowPart)
 }
 
-/// Active paths and their modes (`QDC_ONLY_ACTIVE_PATHS`). Without
-/// `QDC_VIRTUAL_MODE_AWARE`, the mode index unions hold plain indexes.
-pub fn active_paths() -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String>
-{
+/// Name and device path of the monitor on a target.
+pub fn target_name(
+    target: &DISPLAYCONFIG_PATH_TARGET_INFO,
+) -> Result<DISPLAYCONFIG_TARGET_DEVICE_NAME, String> {
+    let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
+            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            target.adapterId,
+            target.id,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: header first, size set by `header`.
+    unsafe { device_info(&mut name, "target name") }.map(|()| name)
+}
+
+/// Device paths of the connected monitors, also of those that are off.
+pub fn connected_monitors() -> Result<Vec<String>, String> {
+    // The list holds each target once per source that can drive it.
+    let (paths, _) = query_paths(QDC_ALL_PATHS)?;
+    let mut targets: Vec<DISPLAYCONFIG_PATH_TARGET_INFO> = Vec::new();
+    for t in paths.iter().map(|p| p.targetInfo) {
+        let known = |o: &DISPLAYCONFIG_PATH_TARGET_INFO| (o.adapterId, o.id) == (t.adapterId, t.id);
+        if t.targetAvailable.as_bool() && !targets.iter().any(known) {
+            targets.push(t);
+        }
+    }
+    targets
+        .iter()
+        .map(|t| target_name(t).map(|n| from_wide(&n.monitorDevicePath)))
+        .collect()
+}
+
+/// Active paths and their modes. Without `QDC_VIRTUAL_MODE_AWARE`, the
+/// mode index unions hold plain indexes.
+pub fn active_paths() -> Result<PathsAndModes, String> {
+    query_paths(QDC_ONLY_ACTIVE_PATHS)
+}
+
+type PathsAndModes = (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>);
+
+fn query_paths(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<PathsAndModes, String> {
     // The topology can change between the size and the data query; then
     // QueryDisplayConfig returns ERROR_INSUFFICIENT_BUFFER.
     loop {
         let (mut np, mut nm) = (0u32, 0u32);
         // SAFETY: valid out pointers.
-        let r = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) };
+        let r = unsafe { GetDisplayConfigBufferSizes(flags, &mut np, &mut nm) };
         if r != ERROR_SUCCESS {
             return Err(format!(
                 "GetDisplayConfigBufferSizes failed (error {})",
@@ -72,7 +112,7 @@ pub fn active_paths() -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG
         // SAFETY: the arrays hold `np` and `nm` elements.
         let r = unsafe {
             QueryDisplayConfig(
-                QDC_ONLY_ACTIVE_PATHS,
+                flags,
                 &mut np,
                 paths.as_mut_ptr(),
                 &mut nm,

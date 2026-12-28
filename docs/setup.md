@@ -22,9 +22,14 @@ Do these steps once, after the [install](install.md).
 
 ### 2. Check the status
 
-Open **urakata** from the Start menu. On the **Status** page, a yellow
-warning says what to do. A question mark means urakata could not read
-that part.
+Open **urakata** from the Start menu. The **Status** page shows your
+displays as Windows arranges them, light when on and dark when off. The
+curtain behind them opens to the stream display when a stream starts. When
+everything is right, the title says **Ready to stream**.
+
+A problem shows below the displays with a yellow triangle, and its text
+says what to do. A question mark means urakata could not read that part.
+**Show all checks** shows the checks without a problem too.
 
 ![Status page](images/settings-status.png)
 
@@ -32,14 +37,14 @@ The checks:
 
 | Check | What it means |
 | --- | --- |
-| SudoVDA driver | The driver is installed and works. On a problem, use the driver card on the **Displays** page. |
+| SudoVDA driver | The driver is installed and works. When it needs a repair, the button is on the same line. |
 | Steam primary display | Steam streams on the SudoVDA display (step 1). |
 | Steam NVFBC capture | NVFBC capture is off (step 1). |
 | Steam debug port | A warning when Steam's remote debugging port is on. urakata does not need it. See [Troubleshooting](troubleshooting.md#steam-debug-port-warning). |
-| Start at logon | The watcher starts when you log on to Windows. |
-| Saved layout | A warning when a display layout from an earlier stream is still saved. The watcher removes it at its next start, or press **Restore** on the **Displays** page. |
+| Start with Windows | The watcher starts when you log on to Windows. When it does not, press **Turn on** on the same line. |
+| Saved layout | A warning when a display layout from an earlier stream is still saved. The watcher removes it when its displays are back as saved, or press **Restore displays** at the top of the page. |
 
-Press **Read again** after you change something.
+Press **Check again** after you change something.
 
 ### 3. Add urakata to the Steam library (optional)
 
@@ -85,11 +90,9 @@ from the Steam library entry.
 
 | Page | What you can do |
 | --- | --- |
-| Status | See the setup checks and whether a stream runs. |
-| Watcher | Start or stop the watcher. Turn **Start at logon** on or off. |
-| Settings | Change how the watcher works (see below). |
-| Displays | Install or repair the SudoVDA driver. Restore the displays by hand. Open the folder with the log and the settings. |
-| About | See the version. Look for updates. |
+| Status | See whether a stream runs, which displays are on, and what is wrong with the setup. Fix it there: start the watcher, repair the driver, turn the displays on again. |
+| Settings | Change what happens during a stream (see below). Start or stop the watcher, and choose whether it starts with Windows. |
+| About | See the version. Look for updates. Open the folder with the log and the settings. |
 
 ![Settings page](images/settings-settings.png)
 
@@ -97,14 +100,15 @@ from the Steam library entry.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Tray icon | On | Shows the watcher's icon in the notification area, with a menu. |
-| Turn other displays off during a stream | On | Off: the watcher does not turn displays off. It only cleans up after a stream. |
+| Turn my displays off / Keep my displays on | Turn off | What happens to your displays during a stream. With **Keep my displays on**, the watcher only cleans up after a stream. |
 | Start delay | 3 s | Wait after the stream display appears, so Steam can set its own layout first. |
-| Guard time | 20 s | For this time after the start, the watcher turns the displays off again if another program turns them on. 0 turns the guard off. |
-| Guard repeats | 3 | How often the guard may turn the displays off again. |
+| Repeat for | 20 s | For this time after the start, the watcher turns the displays off again if another program turns them on. 0 turns this off. |
+| Repeat at most | 3 times | How many times the watcher may turn the displays off again. |
+| Tray icon | On | Shows the watcher's icon in the notification area, with a menu. |
 
-Press **Save**. The watcher uses the new settings from the next stream
-on. **Defaults** sets all values back.
+Changes are saved at once. The tray icon follows within a few seconds,
+the rest counts from the next stream on. **Reset** sets these values
+back to the defaults.
 
 ### Use it with a controller
 
@@ -126,7 +130,7 @@ Right-click the urakata icon in the notification area:
 - **Restore displays**: turns all displays on again in their usual
   layout. Use it if a stream left them off.
 - **Stop watcher**: stops the watcher until the next logon, or until you
-  start it on the **Watcher** page.
+  start it on the **Status** page.
 
 To hide the icon, turn off **Tray icon** on the **Settings** page. The
 watcher keeps running.

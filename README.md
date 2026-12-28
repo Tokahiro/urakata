@@ -44,7 +44,7 @@ April 2026 or newer.
 Then stream as usual. [Install](docs/install.md) and [Setup](docs/setup.md) have the details of each
 step.
 
-![Status page of the settings window: no stream runs, and all six setup checks are green.](docs/images/settings-status.png)
+![Status page of the settings window: no stream runs, both displays are on, and the setup has no problem.](docs/images/settings-status.png)
 
 > [!NOTE]
 > urakata was tested only on Windows 11 with an NVIDIA graphics card.
@@ -59,5 +59,5 @@ step.
 
 ## License
 
-[GPL-3.0-only](LICENSE). The setup also contains the SudoVDA driver by SudoMaker, which has
-[its own licenses](installer/THIRD-PARTY.txt).
+[GPL-3.0-only](LICENSE). The setup also contains the SudoVDA driver by SudoMaker, fonts and icons,
+which have [their own licenses](installer/THIRD-PARTY.txt).

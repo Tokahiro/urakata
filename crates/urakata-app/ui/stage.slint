@@ -1,0 +1,565 @@
+// The displays as a stage. Urakata is the crew behind the stage: when a
+// stream starts, it turns the lights in the house down (the PC's displays)
+// and opens the curtain to the stream display.
+
+import { Look, FocusRing } from "parts.slint";
+
+// One display of the plan, in desktop pixels.
+export struct Screen {
+    name: string,
+    detail: string,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    on: bool,
+    stream: bool,
+}
+
+// The striped curtain of the kabuki theatre (black, persimmon and green from
+// the left) as it looks in neon light: violet, pink and cyan lines on dark
+// cloth. It opens to the right and hangs gathered there, like the curtain of
+// the logo.
+component Curtain inherits Rectangle {
+    in property <bool> open;
+    // The width of the open curtain at the hem. It is wider at the rail.
+    in property <length> rest;
+    // How far cloth differs from a straight line.
+    in property <length> slack;
+    // The three colours four times, and each stripe hangs in three folds. Not
+    // more in a large window: the processor draws the folds, at each step of
+    // the curtain.
+    property <int> folds: 36;
+    property <length> loop: root.slack * 2.5;
+    out property <float> closed: root.open ? 0 : 1;
+    animate closed {
+        // When a stream starts, the lights in the house go down first.
+        delay: 200ms;
+        duration: 900ms;
+        easing: ease-in-out;
+    }
+    clip: true;
+
+    // Cloth does not hang evenly.
+    property <[float]> shades: [0.5, 0.95, 0.68, 1, 0.56, 0.84, 0.72];
+    property <[float]> sways: [0, 1.4, -1, 0.7, -1.6, 0.4, 1];
+
+    // The left edge of a fold, `gathered` wide when the curtain is open. Two
+    // sets of stripes are in view then.
+    pure function edge(i: int, gathered: length) -> length {
+        return root.closed * root.width * i / root.folds + (1 - root.closed) * (root.width - gathered + gathered * i / 18);
+    }
+
+    // No light shows between the rail and the cloth.
+    Rectangle {
+        x: root.edge(0, root.rest * 1.7);
+        y: 0;
+        width: root.width - self.x;
+        height: root.loop;
+        background: Look.dark-screen;
+    }
+
+    for i in root.folds: fold := Path {
+        property <color> thread: Math.mod(i, 9) < 3 ? Look.outline : Math.mod(i, 9) < 6 ? Look.sun-low : Look.cyan;
+        property <float> shade: root.shades[Math.mod(i, 7)];
+        // Open, the cloth hangs smooth.
+        property <length> sway-left: root.closed * root.sways[Math.mod(i, 7)] * root.slack;
+        property <length> sway-right: root.closed * root.sways[Math.mod(i + 1, 7)] * root.slack;
+        // At the rail and at the hem. One pixel below the next fold, so that
+        // no gap shows.
+        property <length> top-left: root.edge(i, root.rest * 1.7);
+        property <length> top-right: root.edge(i + 1, root.rest * 1.7) + 1px;
+        property <length> hem-left: root.edge(i, root.rest) + self.sway-left;
+        property <length> hem-right: root.edge(i + 1, root.rest) + self.sway-right + 1px;
+        property <length> bottom: root.height - root.slack * (2.4 - root.shades[Math.mod(i, 7)]) * 1.6;
+        x: min(self.top-left - max(self.sway-left, 0px), self.hem-left) - 1px;
+        width: max(self.top-right - min(self.sway-right, 0px), self.hem-right) + 1px - self.x;
+        y: root.loop;
+        height: root.height - root.loop;
+        // A Path keeps room for its stroke: without this, it gets smaller.
+        viewbox-width: (self.width - self.stroke-width) / 1px;
+        viewbox-height: (self.height - self.stroke-width) / 1px;
+        fill: @linear-gradient(180deg, Look.dark-screen 0%, self.thread.mix(Look.dark-screen, 0.22 * self.shade) 100%);
+        stroke: @linear-gradient(180deg, self.thread.mix(Look.dark-screen, 0.25) 0%, self.thread.mix(Look.dark-screen, 0.9) 100%);
+        stroke-width: 1px;
+        MoveTo {
+            x: (fold.top-left - fold.x) / 1px;
+            y: 0;
+        }
+
+        CubicTo {
+            control-1-x: (fold.top-left - fold.sway-left - fold.x) / 1px;
+            control-1-y: fold.height / 1px * 0.2;
+            control-2-x: (fold.hem-left - fold.x) / 1px;
+            control-2-y: fold.height / 1px * 0.4;
+            x: (fold.hem-left - fold.x) / 1px;
+            y: (fold.bottom - fold.y) / 1px;
+        }
+
+        QuadraticTo {
+            control-x: ((fold.hem-left + fold.hem-right) / 2 - fold.x) / 1px;
+            control-y: (fold.bottom - fold.y + root.slack * 1.6) / 1px;
+            x: (fold.hem-right - fold.x) / 1px;
+            y: (fold.bottom - fold.y) / 1px;
+        }
+
+        CubicTo {
+            control-1-x: (fold.hem-right - fold.x) / 1px;
+            control-1-y: fold.height / 1px * 0.4;
+            control-2-x: (fold.top-right - fold.sway-right - fold.x) / 1px;
+            control-2-y: fold.height / 1px * 0.2;
+            x: (fold.top-right - fold.x) / 1px;
+            y: 0;
+        }
+
+        Close { }
+    }
+
+    // A loop holds each stripe on the rail.
+    for i in root.folds / 3: Rectangle {
+        x: root.edge(i * 3 + 1, root.rest * 1.7);
+        y: 0;
+        width: root.slack * 1.5;
+        height: root.loop + 1px;
+        background: Look.outline;
+    }
+}
+
+// The empty stage: the curtain on its rail, the horizon where the displays
+// stand, and the floor in front. What has a z below 1 is behind the curtain.
+export component Boards inherits Rectangle {
+    in property <bool> open;
+    in property <length> rest: 60px;
+    // The size of the lines, and the depth of the floor.
+    in property <length> stroke: 2px;
+    in property <length> depth: 38px;
+    in property <length> fade: 32px;
+    out property <length> ground: self.height - root.depth;
+    clip: true;
+
+    Rectangle {
+        y: 0;
+        height: root.ground;
+        background: Look.dark-screen;
+    }
+
+    // 1 is closed, 0 is open. It hides what is behind it only at 1.
+    out property <float> closed: curtain.closed;
+    out property <length> rail: root.stroke;
+    Rectangle {
+        y: 0;
+        height: root.rail;
+        background: Look.outline;
+    }
+
+    @children
+
+    // The stage has no frame: at the left it comes out of the dark.
+    Rectangle {
+        z: 1.6;
+        x: 0;
+        width: root.fade;
+        background: @linear-gradient(90deg, Look.page, Look.page.with-alpha(0));
+    }
+
+    curtain := Curtain {
+        z: 1;
+        y: root.rail;
+        height: root.ground - root.rail - root.stroke;
+        open: root.open;
+        rest: root.rest;
+        slack: root.stroke * 1.5;
+    }
+
+    // The lines of the floor get wider apart towards the page, until they are
+    // the lines of the page.
+    Rectangle {
+        y: root.ground;
+        height: root.depth;
+        for at[i] in [0.1, 0.24, 0.45, 0.75]: Rectangle {
+            y: round(at * root.depth / 1px) * 1px;
+            height: 1px;
+            background: @linear-gradient(90deg, Look.line.with-alpha(0), Look.cyan.mix(Look.line, 0.7 - 0.2 * i) 25%, Look.cyan.mix(Look.line, 0.7 - 0.2 * i) 100%);
+        }
+    }
+
+    Rectangle {
+        z: 1.5;
+        y: root.ground - self.height / 2;
+        height: 8 * root.stroke;
+        background: @linear-gradient(180deg, Look.cyan.with-alpha(0) 0%, Look.cyan.with-alpha(0.35) 50%, Look.cyan.with-alpha(0) 100%);
+    }
+
+    Rectangle {
+        z: 3;
+        y: root.ground - self.height / 2;
+        height: root.stroke;
+        background: @linear-gradient(90deg, Look.sun-low.with-alpha(root.fade > 0 ? 0 : 1) 0%, Look.sun-low 8%, Look.cyan 100%);
+    }
+}
+
+// The name and the detail of a display as they are on its picture, to
+// measure if they have room there.
+component ScreenLabel inherits VerticalLayout {
+    in property <Screen> screen;
+    in property <color> color;
+    padding: 4px;
+    alignment: center;
+    Text {
+        text: root.screen.name;
+        color: root.color;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+
+    Text {
+        text: root.screen.detail;
+        color: root.color;
+        font-size: Look.small-size;
+        horizontal-alignment: center;
+    }
+}
+
+// `power` follows `on` slowly: 0 is off, 1 is on.
+component Power inherits Rectangle {
+    in property <bool> on;
+    out property <float> power: root.on ? 1 : 0;
+    animate power {
+        duration: 700ms;
+        easing: ease-in-out;
+    }
+}
+
+// The light that a display throws around itself.
+export component Halo inherits Power {
+    height: self.width;
+    visible: self.power > 0;
+    background: @radial-gradient(circle, Look.sun-low.with-alpha(0.6 * root.power) 0%, Look.sun-low.with-alpha(0.36 * root.power) 26%, Look.sun-low.with-alpha(0.15 * root.power) 45%, Look.sun-low.with-alpha(0.04 * root.power) 60%, Look.sun-low.with-alpha(0) 70%);
+}
+
+// The same light on the floor, in front of the display.
+export component FloorLight inherits Power {
+    visible: self.power > 0;
+    for from[i] in [0, 0.12, 0.26, 0.47]: Rectangle {
+        property <float> to: [0.09, 0.22, 0.4, 0.6][i];
+        y: round(from * root.height / 1px) * 1px;
+        width: root.width * (1 - 0.09 * i);
+        height: round((self.to - from) * root.height / 1px) * 1px;
+        background: Look.sun-low.with-alpha((0.7 - 0.17 * i) * root.power);
+    }
+}
+
+// The glass of a display. On, it has the light of a low sun, with the dark
+// slits that get wider towards the horizon. It turns off like a sunset: the
+// slits close.
+component Glass inherits Rectangle {
+    // 1 is on, 0 is off.
+    in property <float> power;
+    // The words end here: no slits above it.
+    in property <length> words;
+    background: root.power > 0 ? Look.light : Look.dark-screen;
+    clip: true;
+    for wide[i] in [0, 0, 0, 0, 0, 0, 0.13, 0.22, 0.32, 0.42]: Rectangle {
+        property <length> step: root.height / 10;
+        y: (i + 1) * self.step - self.height;
+        height: self.step * (1 - root.power) + (self.y-open > root.words ? self.step * wide * root.power : 0px);
+        property <length> y-open: (i + 1) * self.step - self.step * wide;
+        background: Look.dark-screen;
+    }
+}
+
+// The PC's displays on their stands in front of the curtain, as Windows
+// arranges them, to scale: light when on, dark when off. The stream display
+// stands behind the curtain. A display that is too small for its name gets a
+// number there, and a line below the stage.
+export component Stage inherits VerticalLayout {
+    in property <[Screen]> screens;
+    // The size of the whole plan in desktop pixels.
+    in property <int> plan-width;
+    in property <int> plan-height;
+    in property <length> most-height;
+    // A stream runs: the curtain is open.
+    in property <bool> streaming;
+    // Room beside and at least above the displays.
+    in property <length> side;
+    in property <length> top;
+    // "" shows the displays as they are, with names. "on" and "off" show
+    // the PC's displays like that during a stream, small and without names.
+    in property <string> example;
+    property <bool> small: root.example != "";
+    // The open curtain stands at the right.
+    property <length> rest: root.small ? 18px : min(60px, root.width * 0.07);
+    property <length> room: root.width - root.side - root.rest - root.side / 2;
+    // The last display has no gap after it.
+    property <length> pixel: root.plan-width > 0 && root.plan-height > 0
+        ? min((root.room + root.gap) / root.plan-width, (root.most-height + root.gap) / root.plan-height) : 0px;
+    property <length> frame: root.small ? 2px : 4px;
+    property <length> gap: root.small ? 3px : 5px;
+    // From the lowest display to the floor, and the foot of a stand.
+    property <length> stand: root.small ? 8px : 20px;
+    property <length> foot: root.small ? 2px : 5px;
+
+    pure function fits(s: Screen, width: length, height: length) -> bool {
+        return width <= root.wide(s) - 2 * root.frame && height <= root.high(s) - 2 * root.frame;
+    }
+
+    pure function lit(s: Screen) -> bool {
+        return root.small ? s.stream || root.example == "on" : s.on;
+    }
+
+    // Without a stream, there is nothing behind the curtain. The picture of
+    // the stream display stays until the curtain is shut, its words do not.
+    pure function shown(s: Screen) -> bool {
+        return !s.stream || root.streaming || root.small;
+    }
+
+    // Where a display stands on the stage.
+    pure function left(s: Screen) -> length {
+        return root.side + (root.room - root.pixel * root.plan-width + root.gap) / 2 + s.x * root.pixel;
+    }
+
+    pure function upper(s: Screen) -> length {
+        return set.ground - root.stand + root.gap - root.pixel * (root.plan-height - s.y);
+    }
+
+    pure function wide(s: Screen) -> length {
+        return s.width * root.pixel - root.gap;
+    }
+
+    pure function high(s: Screen) -> length {
+        return s.height * root.pixel - root.gap;
+    }
+
+    set := Boards {
+        vertical-stretch: 1;
+        min-height: root.top + root.pixel * root.plan-height - root.gap + root.stand + self.depth;
+        open: root.streaming || root.small;
+        rest: root.rest;
+        stroke: root.small ? 1px : 2px;
+        depth: root.small ? 14px : 38px;
+        fade: root.small ? 0px : root.side;
+
+        // Behind all displays: the light on the curtain, or in the dark
+        // behind it.
+        for s in root.screens: Rectangle {
+            z: s.stream ? 0 : 1.5;
+            y: 0;
+            height: set.ground;
+            clip: true;
+            Halo {
+                on: root.lit(s);
+                width: max(root.wide(s), root.high(s)) * 1.8;
+                x: root.left(s) + root.wide(s) / 2 - self.width / 2;
+                y: root.upper(s) + root.high(s) / 2 - self.height / 2;
+            }
+        }
+
+        // What is below the displays, so that no stand covers another display.
+        for s in root.screens: Rectangle {
+            z: s.stream ? 0 : 1.7;
+            visible: root.shown(s) || set.closed < 1;
+            // Behind the closed curtain, nothing shows below the hem.
+            opacity: s.stream ? 1 - set.closed : 1;
+            width: set.width;
+            height: set.height;
+
+            FloorLight {
+                on: root.lit(s);
+                x: root.left(s);
+                y: set.ground;
+                width: root.wide(s);
+                height: set.depth;
+            }
+
+            // The stand, dark against the light.
+            Rectangle {
+                x: root.left(s) + root.wide(s) / 2 - self.width / 2;
+                y: root.upper(s) + root.high(s);
+                width: min(root.small ? 32px : 88px, root.wide(s) * 0.5);
+                height: set.ground - self.y;
+                Rectangle {
+                    y: 0;
+                    width: parent.width / 4;
+                    background: Look.dark-screen;
+                    border-width: 1px;
+                    border-color: Look.outline;
+                }
+
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: root.foot;
+                    background: Look.outline;
+                }
+            }
+        }
+
+        for s[i] in root.screens: display := Power {
+            on: root.lit(s);
+            z: s.stream ? 0 : 2;
+            visible: root.shown(s) || set.closed < 1;
+            x: root.left(s);
+            y: root.upper(s);
+            width: root.wide(s);
+            height: root.high(s);
+            border-radius: root.small ? 3px : 5px;
+            border-width: root.small ? 1px : 2px;
+            // The edge of a dark display catches the light of the other.
+            border-color: Look.outline.mix(Look.control, 1 - display.power);
+            background: Look.dark-screen;
+
+            glass := Glass {
+                x: root.frame;
+                y: root.frame;
+                width: parent.width - 2 * root.frame;
+                height: parent.height - 2 * root.frame;
+                power: display.power;
+                words: root.small ? 0px : self.height / 2 + label.preferred-height / 2;
+                // The words fade out, and in again in the other colour.
+                property <color> ink: (display.power > 0.5 ? Look.on-light : Look.text-quiet).with-alpha(abs(2 * display.power - 1));
+                property <bool> roomy: root.fits(s, label.preferred-width, label.preferred-height);
+
+                label := ScreenLabel {
+                    width: parent.width;
+                    height: parent.height;
+                    visible: glass.roomy && !root.small && root.shown(s);
+                    screen: s;
+                    color: glass.ink;
+                }
+
+                if !glass.roomy && !root.small: Text {
+                    text: i + 1;
+                    accessible-role: none;
+                    color: glass.ink;
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+
+    for s[i] in root.screens: Rectangle {
+        property <bool> needed: !root.small && !root.fits(s, measure.preferred-width, measure.preferred-height) && root.shown(s);
+        height: self.needed ? 24px : 0px;
+        visible: self.needed;
+        measure := ScreenLabel {
+            visible: false;
+            screen: s;
+        }
+
+        Text {
+            x: root.side;
+            y: 4px;
+            text: "\{i + 1}  \{s.name}, \{s.detail}";
+            color: Look.text-quiet;
+            font-size: Look.small-size;
+        }
+    }
+}
+
+// One of two ways to go, shown with the user's own displays.
+export component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    // The PC's displays stay on in the picture.
+    in property <bool> lit;
+    in property <[Screen]> screens;
+    in property <int> plan-width;
+    in property <int> plan-height;
+    callback picked();
+    forward-focus: focus;
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    border-radius: Look.corner;
+    background: Look.dark-screen;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.pick();
+    }
+
+    function pick() {
+        if !root.checked {
+            root.picked();
+        }
+    }
+
+    VerticalLayout {
+        // The border.
+        padding: 2px;
+        if root.plan-width > 0: Stage {
+            screens: root.screens;
+            plan-width: root.plan-width;
+            plan-height: root.plan-height;
+            most-height: 84px;
+            side: 20px;
+            top: 16px;
+            example: root.lit ? "on" : "off";
+        }
+
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 14px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    border-width: 2px;
+                    border-color: root.checked ? Look.sun-low : Look.outline;
+                    if root.checked: Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Look.sun-high;
+                    }
+                }
+            }
+
+            Text {
+                text: root.text;
+                color: Look.text;
+                font-weight: root.checked ? 600 : 500;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+
+    Rectangle {
+        border-radius: Look.corner;
+        border-width: root.checked ? 2px : 1px;
+        border-color: root.checked ? Look.sun-low : touch.has-hover ? Look.cyan : Look.outline;
+    }
+
+    if focus.has-focus: FocusRing {
+        around-width: root.width;
+        around-height: root.height;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.pick();
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        changed has-focus => {
+            if self.has-focus {
+                root.ensure-visible(ScrollBehavior.instant);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.pick();
+                return accept;
+            }
+            reject
+        }
+    }
+}

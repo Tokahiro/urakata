@@ -19,7 +19,7 @@ jobs:
     if: github.repository == 'Tokahiro/urakata-dev'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - name: Update crates

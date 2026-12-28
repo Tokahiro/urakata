@@ -1,46 +1,54 @@
 // Settings window of urakata. The Rust side (src/window.rs) fills the
 // properties and runs the callbacks; this file holds no logic.
-// The look is Kidō's (ui/kido.slint).
 
 import { ScrollView, Palette } from "std-widgets.slint";
-import { Kido, Icons, Icon, Card, Glass, KButton, KSwitch, Stepper, Kicker, RailItem, NoticeLine } from "kido.slint";
+import { Look, Line, Button, Switch, Stepper, NavItem, Notice, GroupTitle, PadHint } from "parts.slint";
+import { Screen, Stage, Boards, Halo, FloorLight, Choice } from "stage.slint";
+import { Kanji } from "kanji.slint";
 
-// Rust sets Kido.big-picture.
-export { Kido }
+// Rust sets Look.big-picture.
+export { Look, Screen }
 
-// One status line. `level` is "ok", "warn" or "unknown".
+// One setup check. `level` is "ok", "warn" or "unknown".
 export struct CheckRow {
     title: string,
     level: string,
     message: string,
-}
-
-// Text under a section, beside its buttons.
-component Note inherits Text {
-    wrap: word-wrap;
-    vertical-alignment: center;
-    horizontal-stretch: 1;
-    color: Kido.text-muted;
-    font-size: Kido.label-size;
+    // What to do about it; "" when nothing is to do.
+    hint: string,
+    // The line has a button: "driver" for the repair, "autostart" for the
+    // start with Windows, or "".
+    action: string,
 }
 
 export component AppWindow inherits Window {
     title: "urakata";
     icon: @image-url("icon.png");
     preferred-width: 900px;
-    preferred-height: 600px;
-    // The sidebar plus the About card's two buttons and its words.
+    preferred-height: 640px;
     min-width: 760px;
     min-height: 440px;
-    background: Kido.ground;
-    default-font-family: "Inter";
-    default-font-size: Kido.label-size;
+    background: Look.page;
+    default-font-family: "Atkinson Hyperlegible Next";
+    default-font-size: Look.text-size;
 
     // Status
     in property <[CheckRow]> checks;
     in property <[string]> errors;
-    in property <string> stream-text;
-    in property <string> read-at;
+    // How many checks are OK, and the level of the worst one.
+    in property <string> checks-text;
+    in property <string> checks-level;
+    in-out property <bool> show-checks;
+    // The state in a few words, and what it means for the displays.
+    in property <string> headline;
+    in property <string> details;
+    // Displays are off that nothing turns on again by itself.
+    in property <bool> needs-restore;
+    in property <[Screen]> screens;
+    in property <int> plan-width;
+    in property <int> plan-height;
+    // The stream display is on.
+    in property <bool> streaming;
     in property <bool> reading;
 
     // Watcher
@@ -48,6 +56,9 @@ export component AppWindow inherits Window {
     in property <bool> watcher-known;
     in-out property <bool> autostart;
     in property <bool> autostart-known;
+    // Why the start with Windows does not work; "" when it does.
+    in property <string> autostart-text;
+    private property <bool> watcher-stopped: root.watcher-known && !root.watcher-running;
 
     // Settings the watcher reads
     in-out property <bool> exclusive;
@@ -58,12 +69,13 @@ export component AppWindow inherits Window {
     in property <int> max-guard-time;
     in property <int> max-guard-reapply;
     in-out property <bool> tray-icon;
-    in property <bool> settings-dirty;
     in property <string> settings-path;
 
     // Driver
-    in property <string> driver-line;
+    // What to do, and what was found; "" when the driver works.
+    in property <string> driver-hint;
     in property <string> driver-details;
+    // "Repair" or "Install"; "" when the driver works.
     in property <string> driver-button;
     in property <bool> driver-can-repair;
 
@@ -72,10 +84,10 @@ export component AppWindow inherits Window {
     // The newer release that the last check found; "" for none.
     in property <string> update-version;
 
-    // The page shown: an index into page-names. The sidebar items (t0..t4)
+    // The page shown: an index into page-names. The sidebar items (t0..t2)
     // and the `if root.page == n` blocks below follow this order.
     in-out property <int> page;
-    private property <[string]> page-names: ["Status", "Watcher", "Settings", "Displays", "About"];
+    private property <[string]> page-names: ["Status", "Settings", "About"];
 
     // Last action result
     // Rust sets it; a click on a control clears it.
@@ -84,7 +96,8 @@ export component AppWindow inherits Window {
     // the result appears next to it (an action's result keeps the place of
     // the control that started it).
     in-out property <string> notice-at;
-    in property <bool> notice-error;
+    // "ok", "warn", "problem", or "" for no mark.
+    in property <string> notice-level;
     in property <bool> busy;
 
     callback refresh();
@@ -92,7 +105,6 @@ export component AppWindow inherits Window {
     callback stop-watcher();
     callback autostart-toggled(bool);
     callback settings-edited();
-    callback save-settings();
     callback default-settings();
     callback restore-displays();
     callback open-folder();
@@ -105,28 +117,28 @@ export component AppWindow inherits Window {
     callback move-focus(int);
     callback close-window();
 
-    // Back was pressed with unsaved settings: the next Back closes anyway.
-    private property <bool> close-armed;
+    // The control with the keyboard focus, of those that show only in some
+    // states. It stays then, turned off, when its state ends: a removed
+    // control takes the focus with it, and the arrow keys stop.
+    private property <string> held;
 
-    changed settings-dirty => {
-        root.close-armed = false;
+    function hold(name: string, on: bool) {
+        if on {
+            root.held = name;
+        } else if root.held == name {
+            root.held = "";
+        }
     }
 
     public function rail-focused() -> bool {
-        return t0.has-focus || t1.has-focus || t2.has-focus || t3.has-focus || t4.has-focus;
+        return t0.has-focus || t1.has-focus || t2.has-focus;
     }
 
     // Back (Esc, or B on a controller): from a page to its sidebar item;
-    // from the sidebar, close the window. Unsaved settings ask for a
-    // second Back first.
+    // from the sidebar, close the window.
     public function back() {
         if !root.rail-focused() {
             root.go(root.page, true);
-        } else if root.settings-dirty && !root.close-armed {
-            root.go(2, true);
-            root.notice-at = "settings";
-            root.notice = "The settings are not saved. Press Back again to close without saving.";
-            root.close-armed = true;
         } else {
             root.close-window();
         }
@@ -139,8 +151,7 @@ export component AppWindow inherits Window {
     // shows again when its page comes back.
     public function go(n: int, to-item: bool) {
         let next = Math.mod(n, root.page-names.length);
-        // A warning about unsaved settings holds for the next Back only.
-        root.close-armed = false;
+        root.held = "";
         root.page = next;
         if !to-item {
             keys.focus();
@@ -148,12 +159,8 @@ export component AppWindow inherits Window {
             t0.focus();
         } else if next == 1 {
             t1.focus();
-        } else if next == 2 {
-            t2.focus();
-        } else if next == 3 {
-            t3.focus();
         } else {
-            t4.focus();
+            t2.focus();
         }
     }
 
@@ -162,32 +169,12 @@ export component AppWindow inherits Window {
         list.content-y = 0;
     }
 
-    // Kidō is dark only: keep the scroll bar dark too.
+    // The window is dark only: keep the scroll bar dark too.
     // The key scope takes the focus at start, so the page keys work
     // before anything was clicked or tabbed to.
     init => {
         Palette.color-scheme = ColorScheme.dark;
-        Kido.window-width = self.width;
-        Kido.window-height = self.height;
         keys.focus();
-    }
-    changed width => {
-        Kido.window-width = self.width;
-    }
-    changed height => {
-        Kido.window-height = self.height;
-    }
-
-    // The backdrop behind the glass, as Kidō lays a page without art on the
-    // last game's art, blurred and dimmed. assets/backdrop/gen.py bakes
-    // both; Big Picture's is sharper (the glass holds the blurred frost)
-    // and lifted for the stream.
-    Image {
-        width: root.width;
-        height: root.height;
-        source: Kido.big-picture ? @image-url("backdrop-bp.png") : @image-url("backdrop-desktop.png");
-        image-fit: cover;
-        accessible-role: none;
     }
 
     // Ctrl+Tab and Ctrl+Page Down show the next page, Ctrl+Shift+Tab and
@@ -242,250 +229,302 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             // The sidebar: one item per page. The window is wider than high,
             // so the pages go to the side and the list keeps its height.
-            // It lies on Kidō's lens glass, as Kidō's PageSwitcher does.
-            VerticalLayout {
-                width: 190px;
-                padding-left: 10px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                Glass {
-                    border-radius: Kido.radius-card;
-                    VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 14px;
-                        padding-bottom: 10px;
-                        spacing: 4px;
-                        accessible-role: tab-list;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-bottom: 14px;
-                            Text {
-                                text: "urakata";
-                                color: Kido.text;
-                                font-size: Kido.page-title-size;
-                                font-weight: 600;
-                                letter-spacing: -0.6px;
-                                accessible-role: text;
-                            }
+            Rectangle {
+                width: 160px;
+                VerticalLayout {
+                    padding-top: 20px;
+                    padding-bottom: 20px;
+                    accessible-role: tab-list;
+
+                    // Full screen there is no title bar with the name.
+                    if Look.big-picture: HorizontalLayout {
+                        padding-left: 18px;
+                        padding-bottom: 16px;
+                        Text {
+                            text: "urakata";
+                            color: Look.text;
+                            font-family: Look.title-font;
+                            font-size: Look.headline-size;
+                            accessible-role: text;
+                        }
+                    }
+
+                    t0 := NavItem {
+                        text: root.page-names[0];
+                        current: root.page == 0;
+                        picked => {
+                            // Enter on a focused item keeps the focus in the sidebar.
+                            root.go(0, self.has-focus);
+                        }
+                        step(d) => {
+                            root.go(0 + d, true);
+                        }
+                    }
+
+                    t1 := NavItem {
+                        text: root.page-names[1];
+                        current: root.page == 1;
+                        picked => {
+                            // Enter on a focused item keeps the focus in the sidebar.
+                            root.go(1, self.has-focus);
+                        }
+                        step(d) => {
+                            root.go(1 + d, true);
+                        }
+                    }
+
+                    t2 := NavItem {
+                        text: root.page-names[2];
+                        current: root.page == 2;
+                        picked => {
+                            // Enter on a focused item keeps the focus in the sidebar.
+                            root.go(2, self.has-focus);
+                        }
+                        step(d) => {
+                            root.go(2 + d, true);
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+
+                    if Look.big-picture: VerticalLayout {
+                        padding-left: 24px;
+                        spacing: 6px;
+                        PadHint {
+                            keys: ["A"];
+                            text: "Select";
                         }
 
-                        t0 := RailItem {
-                            text: root.page-names[0];
-                            current: root.page == 0;
-                            picked => {
-                                // Enter on a focused item keeps the focus in the sidebar.
-                                root.go(0, self.has-focus);
-                            }
-                            step(d) => {
-                                root.go(0 + d, true);
-                            }
+                        PadHint {
+                            keys: ["B"];
+                            text: "Back";
                         }
 
-                        t1 := RailItem {
-                            text: root.page-names[1];
-                            current: root.page == 1;
-                            picked => {
-                                // Enter on a focused item keeps the focus in the sidebar.
-                                root.go(1, self.has-focus);
-                            }
-                            step(d) => {
-                                root.go(1 + d, true);
-                            }
-                        }
-
-                        t2 := RailItem {
-                            text: root.page-names[2];
-                            current: root.page == 2;
-                            marked: root.settings-dirty;
-                            mark-label: "Not saved";
-                            picked => {
-                                // Enter on a focused item keeps the focus in the sidebar.
-                                root.go(2, self.has-focus);
-                            }
-                            step(d) => {
-                                root.go(2 + d, true);
-                            }
-                        }
-
-                        t3 := RailItem {
-                            text: root.page-names[3];
-                            current: root.page == 3;
-                            picked => {
-                                // Enter on a focused item keeps the focus in the sidebar.
-                                root.go(3, self.has-focus);
-                            }
-                            step(d) => {
-                                root.go(3 + d, true);
-                            }
-                        }
-
-                        t4 := RailItem {
-                            text: root.page-names[4];
-                            current: root.page == 4;
-                            picked => {
-                                // Enter on a focused item keeps the focus in the sidebar.
-                                root.go(4, self.has-focus);
-                            }
-                            step(d) => {
-                                root.go(4 + d, true);
-                            }
-                        }
-
-                        Rectangle {
-                            vertical-stretch: 1;
-                        }
-
-                        // Big Picture: the controller buttons.
-                        // In line with the item labels (RailItem's padding).
-                        if Kido.big-picture: HorizontalLayout {
-                            padding-left: 16px;
-                            Text {
-                                text: "A  select\nB  back\nLB RB  page";
-                                color: Kido.text-hint;
-                                font-size: Kido.label-size;
-                            }
+                        PadHint {
+                            keys: ["LB", "RB"];
+                            text: "Page";
                         }
                     }
                 }
             }
 
             VerticalLayout {
-                padding-top: 20px;
-
-                // The page's name, Kidō's sheet-title (32/600).
-                HorizontalLayout {
-                    padding-left: Kido.page-margin;
-                    padding-top: 8px;
-                    padding-bottom: 14px;
-                    Text {
-                        text: root.page-names[root.page];
-                        color: Kido.text;
-                        font-size: 22.4px;
-                        font-weight: 600;
-                        accessible-role: text;
-                    }
-                }
-
                 list := ScrollView {
                     VerticalLayout {
-                        padding-left: Kido.page-margin;
-                        // Room for the scroll bar.
-                        padding-right: Kido.page-margin + 8px;
-                        padding-top: 8px;
-                        padding-bottom: Kido.page-margin;
-                        spacing: Kido.settings-gap;
+                        padding-left: Look.margin;
+                        padding-right: Look.margin;
+                        padding-top: 24px;
+                        padding-bottom: 16px;
                         alignment: start;
 
-                        if root.page == 0: VerticalLayout {
-                            spacing: Kido.settings-gap;
-
-                            Card {
-                                title: stream-text;
+                        if root.page == 0: HorizontalLayout {
+                            // At least as high as the window: the setup line
+                            // stands at the bottom.
+                            Rectangle {
+                                width: 0px;
+                                min-height: list.visible-height - 40px;
                             }
 
-                            for c in checks: Card {
-                                level: c.level;
-                                title: c.title;
-                                value: c.message;
-                            }
-
-                            for e in errors: Card {
-                                level: "warn";
-                                title: "Not read";
-                                value: e;
-                                value-color: Kido.warning;
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Note {
-                                    text: reading ? "Reading…" : "Read at " + read-at;
-                                }
-
-                                KButton {
-                                    text: "Read again";
-                                    enabled: !reading;
-                                    clicked => {
-                                        root.refresh();
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.headline;
+                                        wrap: word-wrap;
+                                        color: Look.text;
+                                        font-family: Look.title-font;
+                                        font-size: Look.headline-size;
+                                        accessible-role: text;
                                     }
-                                }
-                            }
-                        }
 
-                        if root.page == 1: VerticalLayout {
-                            spacing: Kido.settings-gap;
-
-                            Card {
-                                title: !watcher-known ? "State not read" : watcher-running ? "The watcher runs" : "The watcher does not run";
-                                notice: root.notice-at == "watcher" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: "It turns the other displays off when a stream starts and checks the layout after it ends.";
-                                KButton {
-                                    text: watcher-running ? "Stop" : "Start";
-                                    enabled: watcher-known && !busy;
-                                    clicked => {
-                                        if watcher-running {
-                                            root.notice = "";
-                                            root.notice-at = "watcher";
-                                            root.stop-watcher();
-                                        } else {
+                                    if root.watcher-stopped || root.held == "watcher": Button {
+                                        text: "Start watcher";
+                                        primary: !root.needs-restore;
+                                        enabled: root.watcher-stopped && !busy;
+                                        clicked => {
                                             root.notice = "";
                                             root.notice-at = "watcher";
                                             root.start-watcher();
                                         }
+                                        changed holds-focus => {
+                                            root.hold("watcher", self.holds-focus);
+                                        }
                                     }
-                                }
-                            }
 
-                            Card {
-                                title: "Start at logon";
-                                notice: root.notice-at == "autostart" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: autostart-known ? "No admin rights needed. Settings > Apps > Startup can switch it off too." : "The logon start could not be read.";
-                                KSwitch {
-                                    label: "Start at logon";
-                                    checked <=> root.autostart;
-                                    enabled: autostart-known && !busy;
-                                    toggled => {
-                                        root.notice = "";
-                                        root.notice-at = "autostart";
-                                        root.autostart-toggled(self.checked);
+                                    Button {
+                                        text: "Restore displays";
+                                        primary: root.needs-restore;
+                                        enabled: !busy;
+                                        clicked => {
+                                            root.notice = "";
+                                            root.notice-at = "restore";
+                                            root.restore-displays();
+                                        }
                                     }
                                 }
-                            }
+
+                                VerticalLayout {
+                                    padding-top: 4px;
+                                    spacing: 4px;
+                                    if root.details != "": Text {
+                                        text: root.details;
+                                        wrap: word-wrap;
+                                        color: Look.text-quiet;
+                                    }
+
+                                    if root.notice != "" && (root.notice-at == "restore" || root.notice-at == "watcher"): Notice {
+                                        text: root.notice;
+                                        level: root.notice-level;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    vertical-stretch: 1;
+                                    padding-top: 20px;
+                                    padding-bottom: 20px;
+                                    // From edge to edge of the page.
+                                    Rectangle {
+                                        min-height: stage.min-height;
+                                        stage := Stage {
+                                            x: -Look.margin;
+                                            width: parent.width + 2 * Look.margin;
+                                            screens: root.screens;
+                                            plan-width: root.plan-width;
+                                            plan-height: root.plan-height;
+                                            most-height: max(260px, list.visible-height * 0.4);
+                                            streaming: root.streaming;
+                                            side: Look.margin;
+                                            top: 24px;
+                                        }
+                                    }
+                                }
+
+                                // A check shows when it is not OK, when the user
+                                // asked for all of them, and as long as its button
+                                // was just used.
+                                for c in checks: VerticalLayout {
+                                    if c.level != "ok" || root.show-checks || (c.action != "" && (root.held == c.action || (root.notice-at == c.action && root.notice != ""))): Line {
+                                        title: c.title;
+                                        level: c.level;
+                                        value: c.message;
+                                        hint: c.action == "driver" && root.driver-hint != ""
+                                            ? root.driver-hint + (root.show-checks && root.driver-details != "" ? "\n" + root.driver-details : "") : c.hint;
+                                        notice: c.action != "" && root.notice-at == c.action ? root.notice : "";
+                                        notice-level: root.notice-level;
+                                        if c.action == "driver" && (root.driver-button != "" || root.held == "driver"): Button {
+                                            text: root.driver-button == "" ? "Repair" : root.driver-button;
+                                            enabled: root.driver-can-repair && !busy;
+                                            clicked => {
+                                                root.notice = "";
+                                                root.notice-at = "driver";
+                                                root.repair-driver();
+                                            }
+                                            changed holds-focus => {
+                                                root.hold("driver", self.holds-focus);
+                                            }
+                                        }
+
+                                        if c.action == "autostart" && (c.level == "warn" || root.held == "autostart"): Button {
+                                            text: "Turn on";
+                                            enabled: c.level == "warn" && !busy;
+                                            clicked => {
+                                                root.notice = "";
+                                                root.notice-at = "autostart";
+                                                root.autostart-toggled(true);
+                                            }
+                                            changed holds-focus => {
+                                                root.hold("autostart", self.holds-focus);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                for e in errors: Line {
+                                    title: "Not read";
+                                    level: "warn";
+                                    value: e;
+                                }
+
+                                // Last on the page: a controller scrolls only to
+                                // controls, so this one brings all checks in view.
+                                Line {
+                                    wide: true;
+                                    level: root.checks-level;
+                                    value: reading ? "Checking the setup…" : root.checks-text;
+                                    Button {
+                                        text: root.show-checks ? "Hide OK checks" : "Show all checks";
+                                        quiet: true;
+                                        clicked => {
+                                            root.show-checks = !root.show-checks;
+                                        }
+                                    }
+
+                                    Button {
+                                        text: "Check again";
+                                        enabled: !reading;
+                                        clicked => {
+                                            root.refresh();
+                                        }
+                                    }
+                                }
+                        }
                         }
 
-                        if root.page == 2: VerticalLayout {
-                            spacing: Kido.settings-gap;
+                        if root.page == 1: VerticalLayout {
+                            GroupTitle {
+                                first: true;
+                                text: "During a stream";
+                            }
 
-                            Card {
-                                title: "Tray icon";
-                                value: "The watcher shows an icon in the notification area, with a menu.";
-                                KSwitch {
-                                    label: "Tray icon";
-                                    checked <=> root.tray-icon;
-                                    toggled => {
+                            if root.notice != "" && root.notice-at == "settings": VerticalLayout {
+                                padding-bottom: 12px;
+                                Notice {
+                                    text: root.notice;
+                                    level: root.notice-level;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                Choice {
+                                    text: "Turn my displays off";
+                                    checked: root.exclusive;
+                                    screens: root.screens;
+                                    plan-width: root.plan-width;
+                                    plan-height: root.plan-height;
+                                    picked => {
+                                        root.exclusive = true;
+                                        root.settings-edited();
+                                    }
+                                }
+
+                                Choice {
+                                    text: "Keep my displays on";
+                                    checked: !root.exclusive;
+                                    lit: true;
+                                    screens: root.screens;
+                                    plan-width: root.plan-width;
+                                    plan-height: root.plan-height;
+                                    picked => {
+                                        root.exclusive = false;
                                         root.settings-edited();
                                     }
                                 }
                             }
 
-                            Card {
-                                title: "Turn other displays off during a stream";
-                                value: "Off: the watcher only cleans up after a stream.";
-                                KSwitch {
-                                    label: "Turn other displays off during a stream";
-                                    checked <=> root.exclusive;
-                                    toggled => {
-                                        root.settings-edited();
-                                    }
-                                }
+                            Text {
+                                height: self.preferred-height + 24px;
+                                vertical-alignment: center;
+                                text: "A change takes effect at the next stream.";
+                                color: Look.text-quiet;
                             }
 
-                            Card {
+                            if root.exclusive || root.held == "delay": Line {
                                 title: "Start delay";
-                                value: "Wait after the stream display appears. Steam sets its own layout about 4 s after it.";
+                                value: "The wait before your displays turn off.";
                                 Stepper {
                                     label: "Start delay in seconds";
                                     unit: "s";
@@ -495,14 +534,17 @@ export component AppWindow inherits Window {
                                     edited => {
                                         root.settings-edited();
                                     }
+                                    changed holds-focus => {
+                                        root.hold("delay", self.holds-focus);
+                                    }
                                 }
                             }
 
-                            Card {
-                                title: "Guard time";
-                                value: "Turn the displays off again if another program turns them on in this time. 0 = no guard.";
+                            if root.exclusive || root.held == "watch": Line {
+                                title: "Repeat for";
+                                value: "Turns a display off again if it comes back on.";
                                 Stepper {
-                                    label: "Guard time in seconds";
+                                    label: "Repeat for, in seconds";
                                     unit: "s";
                                     maximum: root.max-guard-time;
                                     enabled: root.exclusive;
@@ -510,163 +552,253 @@ export component AppWindow inherits Window {
                                     edited => {
                                         root.settings-edited();
                                     }
+                                    changed holds-focus => {
+                                        root.hold("watch", self.holds-focus);
+                                    }
                                 }
                             }
 
-                            Card {
-                                title: "Guard repeats";
-                                value: "How often the guard may turn the displays off again.";
+                            if (root.exclusive && root.guard-time > 0) || root.held == "again": Line {
+                                title: "Repeat at most";
+                                value: "After that, the display stays on.";
                                 Stepper {
-                                    label: "Guard repeats";
+                                    label: "Repeat at most, times";
+                                    unit: root.guard-reapply == 1 ? "time" : "times";
                                     maximum: root.max-guard-reapply;
-                                    enabled: root.exclusive;
+                                    enabled: root.exclusive && root.guard-time > 0;
                                     value <=> root.guard-reapply;
                                     edited => {
+                                        root.settings-edited();
+                                    }
+                                    changed holds-focus => {
+                                        root.hold("again", self.holds-focus);
+                                    }
+                                }
+                            }
+
+                            GroupTitle {
+                                text: "In the background";
+                            }
+
+                            Line {
+                                title: "Watcher";
+                                value: !watcher-known ? "State not read." : watcher-running ? "Runs. It sees when a stream starts or ends." : "Stopped. It does not see when a stream starts or ends.";
+                                notice: root.notice-at == "watcher" ? root.notice : "";
+                                notice-level: root.notice-level;
+                                Button {
+                                    text: watcher-running ? "Stop" : "Start";
+                                    enabled: watcher-known && !busy;
+                                    clicked => {
+                                        root.notice = "";
+                                        root.notice-at = "watcher";
+                                        if watcher-running {
+                                            root.stop-watcher();
+                                        } else {
+                                            root.start-watcher();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Line {
+                                title: "Start with Windows";
+                                value: root.autostart-text;
+                                notice: root.notice-at == "autostart" ? root.notice : "";
+                                notice-level: root.notice-level;
+                                Switch {
+                                    label: "Start the watcher with Windows";
+                                    checked <=> root.autostart;
+                                    enabled: autostart-known && !busy;
+                                    toggled => {
+                                        root.notice = "";
+                                        root.notice-at = "autostart";
+                                        root.autostart-toggled(self.checked);
+                                    }
+                                }
+                            }
+
+                            Line {
+                                title: "Tray icon";
+                                Switch {
+                                    label: "Tray icon";
+                                    checked <=> root.tray-icon;
+                                    toggled => {
                                         root.settings-edited();
                                     }
                                 }
                             }
 
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Note {
-                                    text: settings-dirty ? "Not saved. The watcher uses the saved settings from the next stream on." : "The watcher uses these settings from the next stream on.";
-                                    color: settings-dirty ? Kido.accent-label : Kido.text-muted;
-                                }
-
-                                KButton {
-                                    text: "Defaults";
+                            Line {
+                                title: "Defaults";
+                                value: "Resets the display choice, the times and the tray icon.";
+                                Button {
+                                    text: "Reset";
                                     clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "settings";
                                         root.default-settings();
                                     }
                                 }
-
-                                KButton {
-                                    text: "Save";
-                                    primary: true;
-                                    enabled: settings-dirty && !busy;
-                                    clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "settings";
-                                        root.save-settings();
-                                    }
-                                }
-                            }
-                            if root.notice != "" && root.notice-at == "settings": NoticeLine {
-                                text: root.notice;
-                                error: root.notice-error;
                             }
                         }
 
-                        if root.page == 3: VerticalLayout {
-                            spacing: Kido.settings-gap;
+                        if root.page == 2: VerticalLayout {
+                            // The name in Japanese, and what it means. The
+                            // curtain opens each time the page opens.
+                            Rectangle {
+                                height: about-stage.height - 12px;
+                                about-stage := Boards {
+                                    x: -Look.margin;
+                                    y: -24px;
+                                    width: parent.width + 2 * Look.margin;
+                                    height: max(204px, list.visible-height * 0.36);
+                                    // Not in `init`: only a change after the
+                                    // first frame moves the curtain.
+                                    Timer {
+                                        interval: 50ms;
+                                        running: !about-stage.open;
+                                        triggered => {
+                                            about-stage.open = true;
+                                        }
+                                    }
 
-                            Kicker {
-                                text: "DRIVER";
-                            }
+                                    // Nothing shows below the hem of the closed
+                                    // curtain.
+                                    Rectangle {
+                                        opacity: 1 - about-stage.closed;
+                                        y: 0;
+                                        height: about-stage.ground;
+                                        clip: true;
+                                        Halo {
+                                            x: name.x + name.width / 2 - self.width / 2;
+                                            y: name.y + name.height / 2 - self.height / 2;
+                                            width: name.width * 2.2;
+                                            on: true;
+                                        }
+                                    }
 
-                            Card {
-                                title: driver-line;
-                                notice: root.notice-at == "driver" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: driver-details;
-                                KButton {
-                                    text: root.driver-button;
-                                    enabled: root.driver-can-repair && !busy;
-                                    clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "driver";
-                                        root.repair-driver();
+                                    FloorLight {
+                                        opacity: 1 - about-stage.closed;
+                                        x: name.x;
+                                        y: about-stage.ground;
+                                        width: name.width;
+                                        height: about-stage.depth;
+                                        on: true;
+                                    }
+
+                                    name := Kanji {
+                                        opacity: 1 - about-stage.closed;
+                                        x: Look.margin;
+                                        y: about-stage.ground - self.height - 6px;
+                                        height: max(88px, min(about-stage.ground * 0.46, parent.width * 0.13));
+                                    }
+
+                                    Text {
+                                        x: name.x + name.width + 28px;
+                                        y: name.y;
+                                        width: parent.width - self.x - about-stage.rest * 1.7 - 12px;
+                                        height: name.height;
+                                        text: "Urakata is Japanese for the crew behind the stage. They set the lights and pull the curtain, and nobody sees them.";
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                        color: Look.text;
                                     }
                                 }
                             }
 
+                            HorizontalLayout {
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text {
+                                        text: "urakata";
+                                        color: Look.text;
+                                        font-family: Look.title-font;
+                                        font-size: Look.headline-size;
+                                        accessible-role: text;
+                                    }
 
-                            Kicker {
-                                text: "DISPLAYS";
-                                // The section gap: the list's gap plus this.
-                                height: self.preferred-height + Kido.section-gap - Kido.settings-gap;
-                                vertical-alignment: bottom;
-                            }
+                                    Text {
+                                        text: "Version " + root.version;
+                                        color: Look.text-quiet;
+                                    }
+                                }
 
-                            Card {
-                                title: "Restore displays now";
-                                notice: root.notice-at == "restore" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: "Turns the displays on again in the layout Windows stored for them. Use it if a stream left them off.";
-                                KButton {
-                                    text: "Restore";
-                                    enabled: !busy;
-                                    clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "restore";
-                                        root.restore-displays();
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Button {
+                                            text: "Look for updates";
+                                            enabled: !busy;
+                                            clicked => {
+                                                root.notice = "";
+                                                root.notice-at = "update";
+                                                root.check-update();
+                                            }
+                                        }
+
+                                        // Its own button, so that a second press
+                                        // on the other one checks again instead of
+                                        // installing.
+                                        if root.update-version != "" || root.held == "install": Button {
+                                            text: root.update-version == "" ? "Install" : "Install " + root.update-version;
+                                            primary: true;
+                                            enabled: root.update-version != "" && !busy;
+                                            clicked => {
+                                                root.notice = "";
+                                                root.notice-at = "update";
+                                                root.install-update();
+                                            }
+                                            changed holds-focus => {
+                                                root.hold("install", self.holds-focus);
+                                            }
+                                        }
                                     }
                                 }
                             }
 
-                            Card {
-                                title: "Log and settings folder";
-                                notice: root.notice-at == "folder" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: settings-path;
-                                KButton {
-                                    text: "Open";
-                                    clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "folder";
-                                        root.open-folder();
-                                    }
+                            VerticalLayout {
+                                padding-top: 12px;
+                                padding-bottom: 20px;
+                                spacing: 4px;
+                                if root.update-version != "": Text {
+                                    text: "Version " + root.update-version + " is available. Install downloads the setup from GitHub, checks it and runs it. " + (Look.big-picture ? "This window closes." : "This window closes and opens again.");
+                                    wrap: word-wrap;
+                                    color: Look.text-quiet;
+                                }
+
+                                if root.notice != "" && root.notice-at == "update": Notice {
+                                    text: root.notice;
+                                    level: root.notice-level;
                                 }
                             }
-                        }
 
-                        if root.page == 4: VerticalLayout {
-                            spacing: Kido.settings-gap;
-
-                            Card {
-                                title: "urakata " + version;
-                                notice: root.notice-at == "about" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: "Looks for a newer release on GitHub. Nothing is downloaded.";
-                                KButton {
-                                    text: "Look for updates";
-                                    enabled: !busy;
+                            Line {
+                                title: "Release page";
+                                value: "All versions and what changed, on GitHub.";
+                                notice: root.notice-at == "release" ? root.notice : "";
+                                notice-level: root.notice-level;
+                                Button {
+                                    text: "Open page";
                                     clicked => {
                                         root.notice = "";
-                                        root.notice-at = "about";
-                                        root.check-update();
-                                    }
-                                }
-
-                                KButton {
-                                    text: "Release page";
-                                    clicked => {
-                                        root.notice = "";
-                                        root.notice-at = "about";
+                                        root.notice-at = "release";
                                         root.open-release-page();
                                     }
                                 }
                             }
 
-                            // Its own card, so that the focus on "Look for updates"
-                            // stays put when a check finds a release, and a second
-                            // press checks again instead of installing.
-                            if root.update-version != "": Card {
-                                title: "urakata " + root.update-version + " is available";
-                                notice: root.notice-at == "install" ? root.notice : "";
-                                notice-error: root.notice-error;
-                                value: "Install downloads the setup from GitHub, checks its SHA-256 and runs it. This window closes during the update.";
-                                KButton {
-                                    text: "Install";
-                                    primary: true;
-                                    enabled: !busy;
+                            Line {
+                                title: "Log and settings";
+                                value: root.settings-path;
+                                notice: root.notice-at == "folder" ? root.notice : "";
+                                notice-level: root.notice-level;
+                                Button {
+                                    text: "Open folder";
                                     clicked => {
                                         root.notice = "";
-                                        root.notice-at = "install";
-                                        root.install-update();
+                                        root.notice-at = "folder";
+                                        root.open-folder();
                                     }
                                 }
                             }

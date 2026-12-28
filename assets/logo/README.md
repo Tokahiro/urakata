@@ -12,9 +12,8 @@ the curtain opens, and the light of the show comes out.
 | `urakata.ico`, `urakata-idle.ico` | 16, 20, 24, 32, 40, 48, 64, 128, 256 px. |
 | `urakata-256.png` | Active state, 256 px. |
 
-The SVG files are the source. Colours come from the Kidō tokens in
-`crates/urakata-app/ui/kido.slint` (`accent-line` `#ff00ff`,
-`accent-label` `#03edf9`).
+The SVG files are the source. The two main colours are `#ff00ff` and
+`#03edf9`.
 
 To rebuild an `.ico`: render the SVG to PNG at each size with a browser
 engine (small SVG for 16 to 32 px, large SVG above), then

@@ -13,18 +13,21 @@ use windows::Win32::Devices::Display::{
     SDC_TOPOLOGY_EXTEND, SDC_USE_DATABASE_CURRENT, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VALIDATE,
 };
 
-use crate::ccd::{active_paths, set_advanced_color, set_config};
+use crate::ccd::{active_paths, connected_monitors, set_advanced_color, set_config};
 use crate::layout::{
-    LoadError, Session, hdr_fixes, load_session, missing_displays, moved_displays, primary_offset,
-    remap_modes, remove_session, save_session, session_path,
+    LoadError, Session, any_connected, hdr_fixes, load_session, missing_displays, moved_displays,
+    primary_offset, remap_modes, remove_session, save_session, session_path,
 };
 use crate::report::Display;
 use crate::status::{displays_from, sudovda_monitor_ids};
 
 /// Command output and whether a part of the work failed.
+#[derive(Default)]
 pub struct Outcome {
     pub text: String,
     pub partial: bool,
+    /// Another try soon can do the part that failed.
+    pub retry: bool,
     /// The display layout was changed.
     pub changed: bool,
 }
@@ -60,9 +63,8 @@ pub fn exclusive(dry_run: bool, keep_saved: bool) -> Result<Outcome, String> {
     if keep.len() == paths.len() {
         text.push_str("Only SudoVDA displays are active. Nothing to do.");
         return Ok(Outcome {
-            changed: false,
             text,
-            partial: false,
+            ..Default::default()
         });
     }
 
@@ -130,9 +132,8 @@ pub fn exclusive(dry_run: bool, keep_saved: bool) -> Result<Outcome, String> {
     if dry_run {
         line("Dry run: Windows accepts the layout. Nothing changed.".into());
         return Ok(Outcome {
-            changed: false,
             text: text.trim_end().into(),
-            partial: false,
+            ..Default::default()
         });
     }
 
@@ -179,29 +180,29 @@ pub fn exclusive(dry_run: bool, keep_saved: bool) -> Result<Outcome, String> {
     Ok(Outcome {
         changed: true,
         text: text.trim_end().into(),
-        partial: false,
+        ..Default::default()
     })
 }
 
 /// For the watcher, when no SudoVDA display is present. When a stream
 /// ends during `exclusive`, Windows turns the physical displays on by
 /// itself. Then only the saved file is left: delete it. When a saved
-/// display is still off or its HDR state differs, run `restore`.
-pub fn after_stream() -> Result<Outcome, String> {
+/// display is still off or its HDR state differs, run `restore`, or with
+/// `may_restore` off only report that the file is still needed.
+pub fn after_stream(may_restore: bool) -> Result<Outcome, String> {
     let file = session_path()?;
     let session = match load_session(&file) {
         Ok(None) => {
             return Ok(Outcome {
-                changed: false,
                 text: "No saved layout. Nothing to do.".into(),
-                partial: false,
+                ..Default::default()
             });
         }
         Ok(Some(s)) => s,
         // A read error can pass; the watcher tries again. A damaged file
         // stays damaged: `restore` ignores and replaces it.
-        Err(LoadError::Read(e)) => return Err(e),
-        Err(LoadError::Damaged(_)) => return restore(false),
+        Err(LoadError::Damaged(_)) if may_restore => return restore(false),
+        Err(e) => return Err(e.to_string()),
     };
     let (paths, modes) = active_paths()?;
     let mut errors = Vec::new();
@@ -212,15 +213,21 @@ pub fn after_stream() -> Result<Outcome, String> {
     {
         remove_session(&file)?;
         return Ok(Outcome {
-            changed: false,
             text: format!(
                 "The saved displays are active again. Deleted {}.",
                 file.display()
             ),
-            partial: false,
+            ..Default::default()
         });
     }
-    restore(false)
+    if may_restore {
+        return restore(false);
+    }
+    Ok(Outcome {
+        text: "The saved displays are not all back.".into(),
+        partial: true,
+        ..Default::default()
+    })
 }
 
 /// Applies the stored Windows layout for the connected displays and sets
@@ -229,6 +236,8 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
     let file = session_path()?;
     let mut text = String::new();
     let mut partial = false;
+    // Set when a call failed or a connected display is off: that can pass.
+    let mut retry = false;
     let mut line = |s: String| {
         let _ = writeln!(text, "{s}");
     };
@@ -246,9 +255,8 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
         set_config(&[], &[], SDC_USE_DATABASE_CURRENT | SDC_VALIDATE)?;
         line("Dry run: Windows has a valid stored layout. Nothing changed.".into());
         return Ok(Outcome {
-            changed: false,
             text: text.trim_end().into(),
-            partial,
+            ..Default::default()
         });
     }
     match set_config(&[], &[], SDC_USE_DATABASE_CURRENT | SDC_APPLY) {
@@ -259,6 +267,7 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
             ));
             set_config(&[], &[], SDC_TOPOLOGY_EXTEND | SDC_APPLY)?;
             partial = true;
+            retry = true;
         }
     }
 
@@ -270,10 +279,15 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
         for e in errors {
             line(format!("Warning: {e}"));
             partial = true;
+            retry = true;
         }
-        for d in missing_displays(&session.displays, &current) {
+        let missing = missing_displays(&session.displays, &current);
+        for d in &missing {
             line(format!("Warning: {} is not active.", name(d)));
             partial = true;
+        }
+        if !missing.is_empty() {
+            retry |= connected_monitors().map_or(true, |c| any_connected(&missing, &c));
         }
         for d in moved_displays(&session.displays, &current) {
             line(format!(
@@ -297,6 +311,7 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
                         name(&current[i])
                     ));
                     partial = true;
+                    retry = true;
                 }
             }
         }
@@ -311,11 +326,13 @@ pub fn restore(dry_run: bool) -> Result<Outcome, String> {
     } else if let Err(e) = remove_session(&file) {
         line(format!("Warning: {e}"));
         partial = true;
+        retry = true;
     }
     line("Done.".into());
     Ok(Outcome {
         changed: true,
         text: text.trim_end().into(),
         partial,
+        retry,
     })
 }

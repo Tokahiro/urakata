@@ -37,6 +37,9 @@ pub struct Setup {
 /// (127.0.0.1:8080) at Steam's next start.
 pub const CEF_DEBUG_FLAG: &str = ".cef-enable-remote-debugging";
 
+/// In the message for a driver that works but has another version.
+pub const UNTESTED: &str = "urakata was tested with";
+
 /// `SteamSettings::account` when no Steam account was found.
 pub const NO_ACCOUNT: &str = "none";
 
@@ -155,7 +158,7 @@ fn driver(devices: Option<&[Device]>, health: Option<Health>) -> Check {
         Some(v) => check(
             NAME,
             Level::Warn,
-            format!("driver {v}; urakata was tested with {TESTED_DRIVER}"),
+            format!("driver {v}; {UNTESTED} {TESTED_DRIVER}"),
         ),
     };
     // Without the health, an untested version still warns, but ok is not
@@ -237,9 +240,9 @@ fn steam_debug_port(flag: Option<bool>) -> Check {
             NAME,
             Level::Warn,
             format!(
-                "Steam's remote debugging port is on (file {CEF_DEBUG_FLAG} in the Steam \
-                 folder): other programs, and maybe web pages, can control the Steam client. \
-                 If you do not need it, delete the file and restart Steam"
+                "Steam's remote debugging port is on: other programs, and maybe web pages, \
+                 can control the Steam client. If you do not need it, delete the file \
+                 {CEF_DEBUG_FLAG} in the Steam folder and restart Steam"
             ),
         ),
     }
@@ -270,7 +273,7 @@ fn autostart(a: Option<&Autostart>) -> Check {
         return check(
             NAME,
             Level::Warn,
-            "logon start is off in Settings > Apps > Startup",
+            "logon start is off in Settings > Apps > Startup: turn it on there",
         );
     }
     check(NAME, Level::Ok, format!("starts at logon: {command}"))
@@ -307,8 +310,8 @@ fn session(devices: Option<&[Device]>, file: Option<bool>) -> Check {
         Some(false) => check(
             NAME,
             Level::Warn,
-            "a saved layout is left from an earlier stream: the watcher removes it at \
-             its next start, or run `urakata restore`",
+            "a saved layout is left from an earlier stream: the watcher removes it when \
+             its displays are back as saved, or run `urakata restore`",
         ),
         None => check(
             NAME,

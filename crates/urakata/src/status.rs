@@ -10,9 +10,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO,
+    DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
 };
 use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider,
@@ -21,7 +20,7 @@ use windows::Win32::Devices::Properties::{
 use windows::Win32::Foundation::DEVPROPKEY;
 use windows::core::{HRESULT, PCWSTR};
 
-use crate::ccd::{active_paths, device_info, from_wide, header, luid};
+use crate::ccd::{active_paths, device_info, from_wide, header, luid, target_name};
 use crate::checks::{self, Autostart, Setup, SteamSettings};
 use crate::report::{
     AdvancedColor, Control, Device, Display, Registry, RegistryValues, Report, Watchdog,
@@ -390,17 +389,8 @@ pub fn displays_from(
             format!("display {} ({ids})", d.gdi_name)
         };
 
-        let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
-            header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
-                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-                tgt.adapterId,
-                tgt.id,
-            ),
-            ..Default::default()
-        };
-        // SAFETY: header first, size set by `header`.
-        match unsafe { device_info(&mut target, "target name") } {
-            Ok(()) => {
+        match target_name(tgt) {
+            Ok(target) => {
                 d.monitor_name = from_wide(&target.monitorFriendlyDeviceName);
                 d.monitor_path = from_wide(&target.monitorDevicePath);
                 d.sudovda = path_matches_monitor(&d.monitor_path, monitor_ids);
@@ -557,7 +547,7 @@ fn steam(steam_path: Option<&std::path::Path>) -> Result<SteamSettings, String> 
 
 /// The watcher's `Run` value and its switch in Settings > Apps > Startup.
 fn autostart() -> Result<Autostart, String> {
-    use crate::watcher::{RUN_KEY, RUN_VALUE};
+    use crate::watcher::{RUN_KEY, RUN_VALUE, STARTUP_KEY};
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
     let missing = ERROR_FILE_NOT_FOUND.to_hresult();
     let key = match windows_registry::CURRENT_USER.open(RUN_KEY) {
@@ -575,7 +565,7 @@ fn autostart() -> Result<Autostart, String> {
     // Explorer keeps the switch as a binary value: an odd first byte
     // means off. No value means on.
     let disabled = windows_registry::CURRENT_USER
-        .open(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        .open(STARTUP_KEY)
         .and_then(|k| k.get_value(RUN_VALUE))
         .is_ok_and(|v| v.first().is_some_and(|b| b & 1 == 1));
     let profile = std::env::var("USERPROFILE").ok();

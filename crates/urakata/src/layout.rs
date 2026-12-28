@@ -114,6 +114,12 @@ pub fn load_session(path: &Path) -> Result<Option<Session>, LoadError> {
     Ok(Some(session))
 }
 
+/// The displays of the saved layout. `None` when no layout is saved.
+pub fn saved_displays() -> Result<Option<Vec<Display>>, String> {
+    let session = load_session(&session_path()?).map_err(|e| e.to_string())?;
+    Ok(session.map(|s| s.displays))
+}
+
 /// Writes the session file through a temporary file and a rename, so that
 /// a crash leaves either the old file or the whole new one.
 pub fn save_session(path: &Path, session: &Session) -> Result<(), String> {
@@ -190,7 +196,8 @@ pub fn primary_offset(positions: &[(i32, i32)]) -> (i32, i32) {
     }
 }
 
-fn same_monitor(a: &Display, b: &Display) -> bool {
+/// The same physical or virtual monitor. Windows paths ignore case.
+pub fn same_monitor(a: &Display, b: &Display) -> bool {
     !a.monitor_path.is_empty() && a.monitor_path.eq_ignore_ascii_case(&b.monitor_path)
 }
 
@@ -200,6 +207,17 @@ pub fn missing_displays<'a>(saved: &'a [Display], current: &[Display]) -> Vec<&'
         .iter()
         .filter(|s| !s.sudovda && !current.iter().any(|c| same_monitor(s, c)))
         .collect()
+}
+
+/// A display that applying the layout again can still turn on: it is
+/// missing (from [`missing_displays`]) but its monitor is connected.
+/// An unplugged one stays missing. `connected` holds monitor device paths.
+pub fn any_connected(missing: &[&Display], connected: &[String]) -> bool {
+    missing.iter().any(|d| {
+        connected
+            .iter()
+            .any(|path| path.eq_ignore_ascii_case(&d.monitor_path))
+    })
 }
 
 /// Displays that are active now at another position than saved, as
@@ -321,6 +339,15 @@ mod tests {
             .map(|d| d.monitor_path.as_str())
             .collect();
         assert_eq!(missing, vec!["B"]);
+    }
+
+    #[test]
+    fn unplugged_displays_are_not_connected() {
+        let (a, b) = (display("A", false, None), display("B", false, None));
+        let connected = ["a".to_string()];
+        assert!(any_connected(&[&a, &b], &connected));
+        assert!(!any_connected(&[&b], &connected));
+        assert!(!any_connected(&[], &connected));
     }
 
     #[test]

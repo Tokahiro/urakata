@@ -23,4 +23,4 @@ mod watch;
 #[cfg(windows)]
 pub mod watcher;
 
-pub use layout::data_dir;
+pub use layout::{data_dir, same_monitor, saved_displays};

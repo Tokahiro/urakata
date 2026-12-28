@@ -6,6 +6,11 @@
 //! stream ended: check the layout and delete the saved file (Windows
 //! turns the physical displays on again by itself).
 //!
+//! The saved file stays while its displays are not back as saved, for
+//! example because one is unplugged. The watcher then looks at it again at each
+//! read of the monitor list. That late look changes the layout only when
+//! no try before it could.
+//!
 //! The start delay, the guard time and the guard limit come from
 //! `Settings`. Steam sets its stream layout (physical displays on again,
 //! HDR on the virtual one) about 4 s after the monitor arrives (measured
@@ -54,6 +59,23 @@ pub enum Job {
     /// No stream (it ended, or the watcher started without one): delete
     /// the saved layout, or restore it if Windows did not.
     AfterStream,
+    /// `AfterStream` gave up before it could restore the saved layout (for
+    /// example Windows was locked): try once at each monitor read.
+    LateRestore,
+    /// A restore ran, but its displays are not back as saved: delete the
+    /// saved file when they are. Changes no display.
+    LateCleanup,
+}
+
+impl Job {
+    fn needs_stream(self) -> bool {
+        matches!(self, Self::Exclusive | Self::Guard)
+    }
+
+    /// Runs at each monitor read, so it must not fill the log.
+    pub fn is_late(self) -> bool {
+        matches!(self, Self::LateRestore | Self::LateCleanup)
+    }
 }
 
 /// Result of a job.
@@ -65,6 +87,9 @@ pub enum Ran {
     Unchanged,
     /// The job changed the display layout.
     Changed,
+    /// After a stream only: the saved file is still needed. `retry`: a
+    /// part failed that another try soon can do.
+    Partial { retry: bool },
     /// Guard only: no saved layout (for example after `restore`), stop.
     Stop,
 }
@@ -220,9 +245,13 @@ impl Watch {
         let resumed = std::mem::take(&mut self.resumed);
         self.known = present;
         // A job that no longer fits the state is dropped.
-        let stream_job = self.planned.as_ref().map(|p| p.job != Job::AfterStream);
-        if stream_job == Some(self.known.is_empty()) {
+        let needs_stream = self.planned.as_ref().map(|p| p.job.needs_stream());
+        if needs_stream == Some(self.known.is_empty()) {
             self.planned = None;
+        }
+        // A display that is back can be the reason for this read.
+        if let Some(p) = self.planned.as_mut().filter(|p| p.job.is_late()) {
+            p.at = now;
         }
         if new {
             let started = format!("Stream started: {}", self.known.join(", "));
@@ -249,19 +278,26 @@ impl Watch {
     }
 
     /// The job ran. Plans what follows: a retry after a failure (up to a
-    /// limit), the guard after `exclusive`. Returns a line for the log
-    /// when the watcher gives up or the guard acts.
+    /// limit), the guard after `exclusive`, a late look at a saved layout
+    /// that is still needed. Returns a line for the log when the watcher
+    /// gives up or the guard acts.
     pub fn done(&mut self, ran: Ran, now: Instant) -> Option<String> {
         let mut p = self.planned.take()?;
         match (p.job, ran) {
-            (Job::Exclusive | Job::AfterStream, Ran::Failed) => {
+            (Job::Exclusive | Job::AfterStream, Ran::Failed)
+            | (Job::AfterStream, Ran::Partial { retry: true }) => {
                 p.count += 1;
                 let (limit, wait) = match p.job {
                     Job::Exclusive => (EXCLUSIVE_TRIES, RETRY),
                     _ => (END_TRIES, END_RETRY),
                 };
                 if p.count >= limit {
-                    return Some(format!("Giving up on {:?} after {} tries.", p.job, p.count));
+                    let mut msg = format!("Giving up on {:?} after {} tries.", p.job, p.count);
+                    if p.job == Job::AfterStream {
+                        self.plan_late(ran, now);
+                        msg.push_str(" Checking the saved layout again later.");
+                    }
+                    return Some(msg);
                 }
                 p.at = now + wait;
                 self.planned = Some(p);
@@ -287,8 +323,39 @@ impl Watch {
                 }
                 msg
             }
-            (Job::AfterStream, _) => None,
+            (Job::LateRestore, Ran::Partial { retry: true }) => {
+                // Restoring works again: go on with the usual tries.
+                self.planned = Some(Planned {
+                    count: 1,
+                    ..Planned::new(Job::AfterStream, now + END_RETRY)
+                });
+                None
+            }
+            (Job::AfterStream | Job::LateRestore, Ran::Partial { .. }) => {
+                self.plan_late(ran, now);
+                Some("Keeping the saved layout until its displays are back as saved.".into())
+            }
+            (Job::LateRestore, Ran::Failed) => {
+                self.plan_late(ran, now);
+                None
+            }
+            (Job::LateCleanup, Ran::Failed | Ran::Partial { .. }) => {
+                self.planned = Some(Planned::new(Job::LateCleanup, now + POLL));
+                None
+            }
+            (Job::AfterStream | Job::LateRestore | Job::LateCleanup, _) => None,
         }
+    }
+
+    /// Plans the late look at a saved layout after `ran`, the last try to
+    /// restore it. Only a try that failed as a whole left the displays as
+    /// they were; then restoring them is still to do.
+    fn plan_late(&mut self, ran: Ran, now: Instant) {
+        let job = match ran {
+            Ran::Failed => Job::LateRestore,
+            _ => Job::LateCleanup,
+        };
+        self.planned = Some(Planned::new(job, now + POLL));
     }
 }
 
@@ -456,6 +523,128 @@ mod tests {
         w.seen(vec![], t);
         assert!(w.seen(ids(&["V2"]), t + SETTLE).is_some());
         assert_eq!(w.due(t + SETTLE + START_DELAY), Due::Run(Job::Exclusive));
+    }
+
+    /// A watcher whose stream ended; its end check is due at the returned
+    /// time.
+    fn ended_stream() -> (Watch, Instant) {
+        let t = Instant::now();
+        let mut w = Watch::new(ids(&["V1"]), t);
+        w.seen(vec![], t);
+        (w, t + END_DELAY)
+    }
+
+    /// Runs the end check with the same result until the watcher gives up.
+    /// Returns the time of the last try.
+    fn give_up(w: &mut Watch, mut now: Instant, ran: Ran) -> Instant {
+        for _ in 1..END_TRIES {
+            assert_eq!(w.due(now), Due::Run(Job::AfterStream));
+            assert_eq!(w.done(ran, now), None);
+            assert_eq!(w.due(now), Due::Wait);
+            now += END_RETRY;
+        }
+        assert_eq!(w.due(now), Due::Run(Job::AfterStream));
+        let msg = w.done(ran, now).unwrap();
+        assert!(msg.starts_with("Giving up on AfterStream after 3 tries."));
+        assert_eq!(w.due(now + END_RETRY), Due::Wait);
+        now
+    }
+
+    #[test]
+    fn unplugged_display_restores_once() {
+        let (mut w, t) = ended_stream();
+        let unplugged = Ran::Partial { retry: false };
+        assert!(w.done(unplugged, t).unwrap().starts_with("Keeping"));
+        assert_eq!(w.due(t + END_RETRY), Due::Wait);
+        // Each read looks at the file, but changes no display.
+        let mut now = t;
+        for _ in 0..3 {
+            now = w.deadline();
+            assert_eq!(w.due(now), Due::Read);
+            assert_eq!(w.seen(vec![], now), None);
+            assert_eq!(w.due(now), Due::Run(Job::LateCleanup));
+            assert_eq!(w.done(unplugged, now), None);
+            assert_eq!(w.due(now), Due::Wait);
+        }
+        // The display is plugged in again: look at once, not at the poll.
+        w.event(now);
+        now += SETTLE;
+        assert_eq!(w.due(now), Due::Read);
+        w.seen(vec![], now);
+        assert_eq!(w.due(now), Due::Run(Job::LateCleanup));
+        assert_eq!(w.done(Ran::Unchanged, now), None);
+        w.seen(vec![], now + POLL);
+        assert_eq!(w.due(now + POLL), Due::Wait);
+    }
+
+    #[test]
+    fn partial_restore_retries_then_only_cleans_up() {
+        let (mut w, t) = ended_stream();
+        let now = give_up(&mut w, t, Ran::Partial { retry: true });
+        w.seen(vec![], now + POLL);
+        assert_eq!(w.due(now + POLL), Due::Run(Job::LateCleanup));
+        assert_eq!(w.done(Ran::Failed, now + POLL), None);
+        w.seen(vec![], now + POLL * 2);
+        assert_eq!(w.due(now + POLL * 2), Due::Run(Job::LateCleanup));
+    }
+
+    #[test]
+    fn failed_restore_runs_later_until_it_works_once() {
+        let (mut w, t) = ended_stream();
+        let mut now = give_up(&mut w, t, Ran::Failed);
+        for _ in 0..3 {
+            now += POLL;
+            w.seen(vec![], now);
+            assert_eq!(w.due(now), Due::Run(Job::LateRestore));
+            assert_eq!(w.done(Ran::Failed, now), None);
+        }
+        now += POLL;
+        w.seen(vec![], now);
+        let msg = w.done(Ran::Partial { retry: false }, now).unwrap();
+        assert!(msg.starts_with("Keeping"));
+        now += POLL;
+        w.seen(vec![], now);
+        assert_eq!(w.due(now), Due::Run(Job::LateCleanup));
+
+        // Or it restores all.
+        let (mut w, t) = ended_stream();
+        let now = give_up(&mut w, t, Ran::Failed) + POLL;
+        w.seen(vec![], now);
+        assert_eq!(w.done(Ran::Changed, now), None);
+        w.seen(vec![], now + POLL);
+        assert_eq!(w.due(now + POLL), Due::Wait);
+    }
+
+    #[test]
+    fn late_restore_gets_the_other_tries() {
+        let (mut w, t) = ended_stream();
+        let mut now = give_up(&mut w, t, Ran::Failed) + POLL;
+        w.seen(vec![], now);
+        assert_eq!(w.due(now), Due::Run(Job::LateRestore));
+        let partial = Ran::Partial { retry: true };
+        assert_eq!(w.done(partial, now), None);
+        now += END_RETRY;
+        assert_eq!(w.due(now), Due::Run(Job::AfterStream));
+        assert_eq!(w.done(partial, now), None);
+        now += END_RETRY;
+        assert_eq!(w.due(now), Due::Run(Job::AfterStream));
+        assert!(w.done(partial, now).unwrap().starts_with("Giving up"));
+        w.seen(vec![], now + POLL);
+        assert_eq!(w.due(now + POLL), Due::Run(Job::LateCleanup));
+    }
+
+    #[test]
+    fn new_stream_cancels_the_late_look() {
+        for ran in [Ran::Failed, Ran::Partial { retry: true }] {
+            let (mut w, t) = ended_stream();
+            let now = give_up(&mut w, t, ran) + SETTLE;
+            assert!(w.seen(ids(&["V2"]), now).is_some());
+            assert_eq!(w.due(now), Due::Wait);
+            assert_eq!(w.due(now + START_DELAY), Due::Run(Job::Exclusive));
+            // Its end starts with fresh tries.
+            w.seen(vec![], now);
+            give_up(&mut w, now + END_DELAY, ran);
+        }
     }
 
     #[test]

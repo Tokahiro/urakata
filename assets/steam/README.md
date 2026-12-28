@@ -19,4 +19,4 @@ from the repo root:
     node assets/steam/render.js      # needs Playwright with Chromium
 
 `gen.py` takes the mark from `assets/logo/urakata.svg` and the wordmark
-from Inter SemiBold (`crates/urakata-app/ui/fonts`), as outlines.
+from Inter SemiBold (`Inter-SemiBold.ttf` in this folder), as outlines.

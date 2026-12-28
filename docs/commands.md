@@ -74,8 +74,9 @@ urakata driver uninstall [--keep-certificate] [--log <file>]
 - `--log <file>`: also writes the output to this file.
 
 All driver commands except `status` need admin rights (run the terminal
-as administrator) and refuse while a stream runs. The **Displays** page
-of the settings window does the same repair with one admin prompt.
+as administrator) and refuse while a stream runs. When the driver
+needs it, the **Status** page of the settings window has a **Repair**
+button that does the same with one admin prompt.
 
 ## update
 

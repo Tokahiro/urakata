@@ -14,8 +14,8 @@
 - [Report a problem](#report-a-problem)
 
 Start with the **Status** page of the settings window, or
-`urakata status`. Most problems show up there as a yellow warning with a
-fix.
+`urakata status`. Most problems show up there with a yellow triangle and
+a fix.
 
 ## The stream shows my normal desktop, not a display that fits my client
 
@@ -36,15 +36,14 @@ Options**. NVFBC capture does not work well on the SudoVDA display. See
 
 ## My other displays stay on during a stream
 
-- Check that the watcher runs: the **Watcher** page, or the tray icon.
-  Start it there if it does not run.
-- Check that **Turn other displays off during a stream** is on, on the
-  **Settings** page.
+- Check that the watcher runs: the **Status** page, or the tray icon.
+  Start it on the **Status** page if it does not run.
+- Check that **Turn my displays off** is chosen on the **Settings** page.
 - Steam sets its own display layout a few seconds after the stream
   starts. If your displays come back on at that moment, set a longer
   **Start delay**.
-- If another program turns the displays on later, set a longer **Guard
-  time** or more **Guard repeats**.
+- If another program turns the displays on later, set a longer time
+  for **Repeat for**, or more times for **Repeat at most**.
 
 ## My displays stay off after a stream
 
@@ -53,7 +52,7 @@ Options**. NVFBC capture does not work well on the SudoVDA display. See
   then.
 - To get them back at once, use one of these:
   - **Restore displays** in the tray menu.
-  - **Restore** on the **Displays** page of the settings window.
+  - **Restore displays** on the **Status** page of the settings window.
   - `urakata restore` in a terminal.
 - If urakata or the PC crashed during a stream, the watcher restores the
   layout at its next start, for example after you log on again.
@@ -77,11 +76,11 @@ The **SudoVDA driver** check says "needs repair", or Steam cannot make
 the virtual display.
 
 1. End any stream.
-2. Open the settings window, go to **Displays** and press **Repair** (or
-   **Install** if the driver is missing). Windows asks for admin rights
-   once.
+2. Open the settings window. On the **SudoVDA driver** line of the
+   **Status** page, press **Repair** (or **Install** if the driver is
+   missing). Windows asks for admin rights once.
 3. The result shows in the window. Details are in `driver-repair.log` in
-   the log folder (the **Open** button on the **Displays** page).
+   the log folder (**Open folder** on the **About** page).
 
 Or, from a terminal that runs as administrator:
 
@@ -116,8 +115,8 @@ See [Install: SmartScreen](install.md#smartscreen).
 
 ## Logs and settings
 
-All files are in `%LOCALAPPDATA%\urakata` (the **Open** button on the
-**Displays** page):
+All files are in `%LOCALAPPDATA%\urakata` (**Open folder** on the
+**About** page):
 
 | File | Content |
 | --- | --- |

@@ -73,12 +73,13 @@ click **Run anyway**.
   is done.
 - Or run `urakata update` (see [Command line](commands.md#update)). It
   does the same from a terminal.
-- Or press **Release page**, download the setup and run it by hand.
+- Or press **Open page** next to **Release page**, download the setup
+  and run it by hand.
 
 An update keeps your settings and the driver. Do not update while a
 stream runs. The logon start goes back to your choice in the last setup
-run: if you changed **Start at logon** since then, check it on the
-**Watcher** page.
+run: if you changed **Start with Windows** since then, check it on the
+**Settings** page.
 
 ## Uninstall
 

@@ -52,6 +52,9 @@ use crate::watch::{Due, END_RETRY, Job, Ran, Watch, autostart_command};
 
 /// Name of the value in the `Run` key.
 pub(crate) const RUN_VALUE: &str = "urakata";
+/// Where Windows keeps the switches of Settings > Apps > Startup.
+pub(crate) const STARTUP_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 pub(crate) const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Single-instance lock; `status` checks for it.
 pub(crate) const LOCK_NAME: PCWSTR = w!(r"Local\urakata-watch");
@@ -532,7 +535,8 @@ fn restore_now(log: &mut Log) -> Result<String, String> {
     result
 }
 
-/// Runs one job and logs what it did. The guard logs only a change.
+/// Runs one job and logs what it did. The guard logs only a change, a late
+/// job only a change or its end.
 fn run(job: Job, log: &mut Log) -> Ran {
     let result = match job {
         Job::Exclusive => display::exclusive(false, false),
@@ -540,16 +544,19 @@ fn run(job: Job, log: &mut Log) -> Ran {
             Ok(file) if !file.exists() => return Ran::Stop,
             _ => display::exclusive(false, true),
         },
-        Job::AfterStream => display::after_stream(),
+        Job::AfterStream | Job::LateRestore => display::after_stream(true),
+        Job::LateCleanup => display::after_stream(false),
     };
     match result {
         Ok(outcome) => {
-            if job != Job::Guard || outcome.changed {
+            let quiet = job == Job::Guard || (job.is_late() && outcome.partial);
+            if outcome.changed || !quiet {
                 log.line(&format!("{job:?}:\n{}", outcome.text));
             }
-            // A partial restore kept the saved file: try again.
-            if job == Job::AfterStream && outcome.partial {
-                Ran::Failed
+            if outcome.partial {
+                Ran::Partial {
+                    retry: outcome.retry,
+                }
             } else if outcome.changed {
                 Ran::Changed
             } else {
@@ -557,7 +564,9 @@ fn run(job: Job, log: &mut Log) -> Ran {
             }
         }
         Err(e) => {
-            log.line(&format!("{job:?} failed: {e}"));
+            if !job.is_late() {
+                log.line(&format!("{job:?} failed: {e}"));
+            }
             Ran::Failed
         }
     }
@@ -581,6 +590,24 @@ pub fn install() -> Result<String, String> {
          Start it now with `urakata-watch`, or log off and on. Check that\n\
          Settings > Apps > Startup lists it as on."
     ))
+}
+
+/// Removes an "off" that the user set for the watcher in Settings > Apps >
+/// Startup; no value means on. Not a part of [`install`]: the installer
+/// runs that at each update, and must keep the user's "off".
+pub fn clear_startup_off() -> Result<(), String> {
+    let removed = windows_registry::CURRENT_USER
+        .options()
+        .read()
+        .write()
+        .open(STARTUP_KEY)
+        .and_then(|key| key.remove_value(RUN_VALUE));
+    match removed {
+        Err(e) if e.code() != ERROR_FILE_NOT_FOUND.to_hresult() => Err(format!(
+            "cannot turn it on in Settings > Apps > Startup: {e}"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Removes the logon start. A running watcher keeps running.
