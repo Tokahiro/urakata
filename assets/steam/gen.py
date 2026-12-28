@@ -64,8 +64,7 @@ def word(x, baseline, height, anchor="start"):
 
 DEFS, BODY = mark_parts()
 
-# Stage light: the magenta-to-cyan glow of the open curtain, spilled on the
-# black ground behind the mark.
+# The magenta-to-cyan glow of the frame on the black ground behind the mark.
 GROUND_DEFS = """
   <radialGradient id="glowM" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ff00ff" stop-opacity="0.30"/><stop offset="1" stop-color="#ff00ff" stop-opacity="0"/></radialGradient>
   <radialGradient id="glowC" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#03edf9" stop-opacity="0.22"/><stop offset="1" stop-color="#03edf9" stop-opacity="0"/></radialGradient>

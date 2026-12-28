@@ -3,7 +3,7 @@
 The release workflow takes the notes of a release from the section with
 its version. The heading line of each section is exactly `## <version>`.
 
-## 0.2.0
+## 0.2.1
 
 - New settings window. The Status page shows your displays on a stage: the
   curtain opens when a stream starts, and the displays that are off go
@@ -24,6 +24,9 @@ its version. The heading line of each section is exactly `## <version>`.
 - If your displays cannot be turned on again after a stream, for example
   because Windows is locked, urakata tries again later. Before, it gave up
   after three tries until the watcher started again.
+- New logo colours. For the new artwork of an existing Steam entry, exit
+  Steam and run `urakata steam-entry --add` again. The setup guide has
+  the full command.
 
 ## 0.1.3
 

@@ -12,8 +12,13 @@ the curtain opens, and the light of the show comes out.
 | `urakata.ico`, `urakata-idle.ico` | 16, 20, 24, 32, 40, 48, 64, 128, 256 px. |
 | `urakata-256.png` | Active state, 256 px. |
 
-The SVG files are the source. The two main colours are `#ff00ff` and
-`#03edf9`.
+The SVG files are the source. The frame goes from `#ff00ff` to `#03edf9`.
+The light behind the curtain has the colours that a display which is on
+has in the settings window (`sun-high`, `sun-middle` and `sun-low` in
+`crates/urakata-app/ui/parts.slint`).
+
+In the small drawing, the light is brighter at the floor and ends at a
+pixel edge of the 16 px icon, so it does not mix with the frame.
 
 To rebuild an `.ico`: render the SVG to PNG at each size with a browser
 engine (small SVG for 16 to 32 px, large SVG above), then
